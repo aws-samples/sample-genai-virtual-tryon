@@ -1,0 +1,131 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Virtual Try-On Beauty Application
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    Description: API Gateway stage name
+
+Resources:
+  # S3 Buckets for storing images
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-uploads-${AWS::AccountId}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
+            AllowedOrigins: ['*']
+            MaxAge: 3600
+
+  ProcessedBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-processed-${AWS::AccountId}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
+            AllowedOrigins: ['*']
+            MaxAge: 3600
+
+  # Lambda function for virtual try-on processing
+  VirtualTryOnFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: virtual_tryon_lambda.lambda_handler
+      Runtime: python3.9
+      Timeout: 30
+      MemorySize: 1024
+      Environment:
+        Variables:
+          UPLOAD_BUCKET_NAME: !Ref UploadBucket
+          PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref UploadBucket
+        - S3CrudPolicy:
+            BucketName: !Ref ProcessedBucket
+        - RekognitionDetectOnlyPolicy: {}
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: '*'
+      Events:
+        ApiEvent:
+          Type: Api
+          Properties:
+            Path: /virtual-tryon
+            Method: post
+            RestApiId: !Ref VirtualTryOnApi
+
+  # Lambda function for web frontend
+  WebFrontendFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: streamlit_lambda.lambda_handler
+      Runtime: python3.9
+      Timeout: 30
+      MemorySize: 512
+      Environment:
+        Variables:
+          VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
+          UPLOAD_BUCKET_NAME: !Ref UploadBucket
+          PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref VirtualTryOnFunction
+        - S3ReadPolicy:
+            BucketName: !Ref ProcessedBucket
+      Events:
+        GetEvent:
+          Type: Api
+          Properties:
+            Path: /
+            Method: get
+            RestApiId: !Ref VirtualTryOnApi
+        PostEvent:
+          Type: Api
+          Properties:
+            Path: /
+            Method: post
+            RestApiId: !Ref VirtualTryOnApi
+        OptionsEvent:
+          Type: Api
+          Properties:
+            Path: /
+            Method: options
+            RestApiId: !Ref VirtualTryOnApi
+
+  # API Gateway for the application
+  VirtualTryOnApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref StageName
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+        AllowOrigin: "'*'"
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL for the virtual try-on API
+    Value: !Sub "https://${VirtualTryOnApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}/virtual-tryon"
+  
+  WebAppUrl:
+    Description: URL for the web application
+    Value: !Sub "https://${VirtualTryOnApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}/"
+  
+  UploadBucketName:
+    Description: S3 bucket for image uploads
+    Value: !Ref UploadBucket
+  
+  ProcessedBucketName:
+    Description: S3 bucket for processed images
+    Value: !Ref ProcessedBucket
