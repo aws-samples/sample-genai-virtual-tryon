@@ -32,6 +32,17 @@ Resources:
             AllowedOrigins: ['*']
             MaxAge: 3600
 
+  DatasetBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-dataset-${AWS::AccountId}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
+            AllowedOrigins: ['*']
+            MaxAge: 3600
+
   # Lambda function for virtual try-on processing
   VirtualTryOnFunction:
     Type: AWS::Serverless::Function
@@ -64,6 +75,30 @@ Resources:
             Method: post
             RestApiId: !Ref VirtualTryOnApi
 
+  # Lambda function for recommendations
+  RecommendFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: recommend.lambda_handler
+      Runtime: python3.9
+      Timeout: 30
+      MemorySize: 1024
+      Environment:
+        Variables:
+          DATASET_BUCKET_NAME: !Ref DatasetBucket
+          PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref DatasetBucket
+        - S3ReadPolicy:
+            BucketName: !Ref ProcessedBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: '*'
+
   # Lambda function for web frontend
   WebFrontendFunction:
     Type: AWS::Serverless::Function
@@ -73,15 +108,21 @@ Resources:
       Runtime: python3.9
       Timeout: 30
       MemorySize: 512
+      Description: "Web frontend function - v2"
       Environment:
         Variables:
           VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
+          RECOMMEND_FUNCTION: !GetAtt RecommendFunction.Arn
           UPLOAD_BUCKET_NAME: !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
       Policies:
         - LambdaInvokePolicy:
             FunctionName: !Ref VirtualTryOnFunction
-        - S3ReadPolicy:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref RecommendFunction
+        - S3CrudPolicy:
+            BucketName: !Ref UploadBucket
+        - S3CrudPolicy:
             BucketName: !Ref ProcessedBucket
       Events:
         GetEvent:
@@ -102,12 +143,38 @@ Resources:
             Path: /
             Method: options
             RestApiId: !Ref VirtualTryOnApi
+        RecommendEvent:
+          Type: Api
+          Properties:
+            Path: /recommend
+            Method: post
+            RestApiId: !Ref VirtualTryOnApi
+        UploadEvent:
+          Type: Api
+          Properties:
+            Path: /upload
+            Method: post
+            RestApiId: !Ref VirtualTryOnApi
+        UploadOptionsEvent:
+          Type: Api
+          Properties:
+            Path: /upload
+            Method: options
+            RestApiId: !Ref VirtualTryOnApi
+        CatchAllEvent:
+          Type: Api
+          Properties:
+            Path: /{proxy+}
+            Method: any
+            RestApiId: !Ref VirtualTryOnApi
 
   # API Gateway for the application
   VirtualTryOnApi:
     Type: AWS::Serverless::Api
     Properties:
       StageName: !Ref StageName
+      EndpointConfiguration:
+        Type: REGIONAL
       Cors:
         AllowMethods: "'GET,POST,OPTIONS'"
         AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
@@ -129,3 +196,7 @@ Outputs:
   ProcessedBucketName:
     Description: S3 bucket for processed images
     Value: !Ref ProcessedBucket
+  
+  DatasetBucketName:
+    Description: S3 bucket for clothing dataset
+    Value: !Ref DatasetBucket
