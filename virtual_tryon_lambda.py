@@ -2,8 +2,13 @@ import json
 import base64
 import boto3
 import os
+import logging
 from PIL import Image
 import io
+
+# Configure logging
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
 
 # Initialize AWS clients
 s3 = boto3.client('s3')
@@ -104,37 +109,53 @@ def save_image(image_data, user_id, image_type, format_type):
     """Save the image to S3 and return the URL"""
     try:
         key = f"{user_id}/{image_type}.{format_type}"
+        logger.info(f"Saving image to bucket: {BUCKET_NAME}, key: {key}")
+        
+        if not BUCKET_NAME:
+            logger.error("UPLOAD_BUCKET_NAME environment variable not set")
+            return None
+            
         s3.put_object(
             Bucket=BUCKET_NAME,
             Key=key,
             Body=image_data,
             ContentType=f"image/{format_type}"
         )
+        logger.info(f"Successfully saved image: {key}")
         return f"s3://{BUCKET_NAME}/{key}"
     except Exception as e:
-        print(f"Error saving image: {str(e)}")
+        logger.error(f"Error saving image: {str(e)}")
         return None
 
 def save_processed_image(image_data, user_id, clothing_type, format_type):
     """Save the processed image to S3 and return the URL"""
     try:
         key = f"{user_id}/{clothing_type}_result.{format_type}"
+        logger.info(f"Saving processed image to bucket: {PROCESSED_BUCKET}, key: {key}")
+        
+        if not PROCESSED_BUCKET:
+            logger.error("PROCESSED_BUCKET_NAME environment variable not set")
+            return None
+            
         s3.put_object(
             Bucket=PROCESSED_BUCKET,
             Key=key,
             Body=image_data,
             ContentType=f"image/{format_type}"
         )
+        logger.info(f"Successfully saved processed image: {key}")
         return f"s3://{PROCESSED_BUCKET}/{key}"
     except Exception as e:
-        print(f"Error saving processed image: {str(e)}")
+        logger.error(f"Error saving processed image: {str(e)}")
         return None
 
 def lambda_handler(event, context):
     """Main Lambda handler function"""
+    logger.info("Starting virtual try-on processing")
     try:
         # Extract data from the event
         body = json.loads(event.get('body', '{}'))
+        logger.info(f"Processing request for user: {body.get('user_id')}")
         
         # Get parameters
         user_id = body.get('user_id')
@@ -144,14 +165,19 @@ def lambda_handler(event, context):
         
         # Validate required parameters
         if not all([user_id, clothing_type, person_image_base64, clothing_image_base64]):
+            logger.error("Missing required parameters")
             return {
                 'statusCode': 400,
                 'body': json.dumps({'error': 'Missing required parameters'})
             }
         
+        logger.info(f"Processing {clothing_type} for user {user_id}")
+        logger.info(f"Environment variables - Upload bucket: {BUCKET_NAME}, Processed bucket: {PROCESSED_BUCKET}")
+        
         # Decode images
         person_image_data = base64.b64decode(person_image_base64)
         clothing_image_data = base64.b64decode(clothing_image_base64)
+        logger.info(f"Decoded images - Person: {len(person_image_data)} bytes, Clothing: {len(clothing_image_data)} bytes")
         
         # Validate person image format
         valid_person, person_format = validate_image(person_image_data)
@@ -204,6 +230,7 @@ def lambda_handler(event, context):
             }
         
         # Return success response
+        logger.info("Virtual try-on completed successfully")
         return {
             'statusCode': 200,
             'body': json.dumps({
@@ -215,7 +242,7 @@ def lambda_handler(event, context):
         }
     
     except Exception as e:
-        print(f"Error: {str(e)}")
+        logger.error(f"Error in virtual try-on: {str(e)}")
         return {
             'statusCode': 500,
             'body': json.dumps({'error': f'Internal server error: {str(e)}'})

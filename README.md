@@ -1,69 +1,257 @@
-# Clothing Virtual Try-On Application
+# Virtual Try-On Chatbot Application
 
-This project implements a serverless web application that allows users to upload their photos and virtually try on clothing items using AWS services.
+A serverless web application that allows users to upload photos and virtually try on clothing items using AWS services through an interactive chatbot interface.
 
 ## Architecture
 
 The solution uses the following AWS services:
-- AWS Lambda: For both frontend and backend processing
-- Amazon S3: For storing images
-- Amazon Rekognition: For person detection
-- Amazon Bedrock: For applying virtual clothing using generative AI
-- Amazon API Gateway: For exposing the Lambda functions
+- **AWS Lambda**: Three functions for frontend, backend processing, and recommendations
+- **Amazon S3**: Three buckets for uploads, processed images, and clothing dataset
+- **Amazon Rekognition**: For person detection in uploaded photos
+- **Amazon Bedrock**: For AI-powered virtual clothing application and style analysis
+- **Amazon API Gateway**: Regional endpoint for exposing Lambda functions
+- **CloudWatch**: For logging and monitoring
 
 ## Prerequisites
 
-- AWS CLI installed and configured
-- AWS SAM CLI installed
+- AWS CLI installed and configured with appropriate permissions
+- AWS SAM CLI installed (version 1.50.0 or later)
 - Python 3.9 or later
-- An AWS account with appropriate permissions
+- An AWS account with permissions for Lambda, S3, API Gateway, Rekognition, and Bedrock
 
-## Deployment
+## Quick Start
 
-1. Install the required dependencies:
+### 1. Clone and Setup
+```bash
+git clone <repository-url>
+cd genai_thoughtleadeship
+```
 
+### 2. Install Dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
-2. Deploy the application using AWS SAM:
-
+### 3. Deploy the Application
 ```bash
+# Build the application
 sam build
+
+# Deploy with guided setup (first time)
 sam deploy --guided
+
+# For subsequent deployments
+sam deploy
 ```
 
-3. Follow the prompts to complete the deployment.
+### 4. Access the Application
+After deployment, SAM will output the web application URL:
+```
+WebAppUrl: https://{api-id}.execute-api.{region}.amazonaws.com/dev/
+```
 
-4. After deployment, the SAM CLI will output the URL for the web application. Access this URL in your browser to use the application.
+## How to Use the Chatbot
 
-## How It Works
+### Step 1: Upload Your Photo
+1. Open the web application in your browser
+2. Click the "Upload" button
+3. Select a clear photo of yourself
+4. Wait for confirmation: "Your photo uploaded successfully!"
 
-1. Users access the web application through their browser.
-2. Users upload two images:
-   - A photo of themselves
-   - A photo of the clothing item they want to try on
-3. Users select the type of clothing (shirt, dress, jacket, pants).
-4. The images are sent to the backend Lambda function.
-5. The Lambda function processes the images:
-   - Validates the image formats
-   - Detects the person in the first image using Amazon Rekognition
-   - Applies the clothing from the second image onto the person using Amazon Bedrock's generative AI capabilities
-   - Stores all images in S3
-6. The processed image URL is returned to the web interface.
-7. The user can view the virtual try-on result.
+### Step 2: Upload Clothing Item
+1. Click "Upload" again
+2. Select an image of the clothing item you want to try
+3. Wait for confirmation: "Clothing item uploaded successfully!"
+
+### Step 3: Specify Clothing Type
+Type one of the following clothing types:
+- `shirt`
+- `dress` 
+- `jacket`
+- `pants`
+
+### Step 4: View Results
+- The chatbot will show you the virtual try-on result
+- Click "Get Similar Items" to see recommendations
+
+## Supported Image Formats
+
+- **PNG** - Portable Network Graphics
+- **JPEG/JPG** - Joint Photographic Experts Group
+- **GIF** - Graphics Interchange Format
+- **BMP** - Bitmap
+- **WEBP** - Web Picture format
+
+**File Size Limit**: 1MB per image
+
+## Setting Up Clothing Dataset (Optional)
+
+To enable recommendations, upload clothing images to the dataset S3 bucket:
+
+### Bucket Structure:
+```
+{stack-name}-dataset-{account-id}/
+├── clothing/
+│   ├── shirt/
+│   │   ├── shirt1.jpg
+│   │   ├── shirt2.jpg
+│   │   └── shirt3.jpg
+│   ├── dress/
+│   │   ├── dress1.jpg
+│   │   ├── dress2.jpg
+│   │   └── dress3.jpg
+│   ├── jacket/
+│   │   ├── jacket1.jpg
+│   │   └── jacket2.jpg
+│   └── pants/
+│       ├── pants1.jpg
+│       └── pants2.jpg
+```
+
+### Upload via AWS CLI:
+```bash
+# Get bucket name from SAM output
+aws s3 cp clothing-images/ s3://your-dataset-bucket/clothing/ --recursive
+```
 
 ## Project Structure
 
-- `virtual_tryon_lambda.py`: Backend Lambda function for image processing
-- `streamlit_lambda.py`: Frontend Lambda function for the web interface
-- `template.yaml`: CloudFormation template for deploying the application
-- `requirements.txt`: Python dependencies for the Lambda functions
+```
+genai_thoughtleadeship/
+├── README.md                 # This file
+├── template.yaml            # CloudFormation/SAM template
+├── requirements.txt         # Python dependencies
+├── streamlit_lambda.py      # Frontend chatbot interface
+├── virtual_tryon_lambda.py  # Virtual try-on processing
+├── recommend.py             # Clothing recommendations
+└── samconfig.toml          # SAM deployment configuration
+```
+
+## Lambda Functions
+
+### 1. WebFrontendFunction (`streamlit_lambda.py`)
+- **Purpose**: Serves the chatbot interface and handles image uploads
+- **Endpoints**: 
+  - `GET /` - Serves HTML chatbot interface
+  - `POST /` - Handles image uploads and routing
+  - `POST /recommend` - Processes recommendation requests
+- **Memory**: 512MB
+- **Timeout**: 30 seconds
+
+### 2. VirtualTryOnFunction (`virtual_tryon_lambda.py`)
+- **Purpose**: Processes virtual try-on using Bedrock AI
+- **Features**: Person detection, image validation, AI clothing application
+- **Memory**: 1024MB
+- **Timeout**: 30 seconds
+
+### 3. RecommendFunction (`recommend.py`)
+- **Purpose**: Analyzes user style and suggests similar clothing
+- **Features**: Style analysis, dataset querying, personalized recommendations
+- **Memory**: 1024MB
+- **Timeout**: 30 seconds
+
+## S3 Buckets
+
+### Upload Bucket (`{stack-name}-uploads-{account-id}`)
+- Stores original user photos and clothing images
+- Structure: `{user-id}/person.{format}`, `{user-id}/clothing.{format}`
+
+### Processed Bucket (`{stack-name}-processed-{account-id}`)
+- Stores virtual try-on results
+- Structure: `{user-id}/{clothing-type}_result.{format}`
+
+### Dataset Bucket (`{stack-name}-dataset-{account-id}`)
+- Stores clothing images for recommendations
+- Structure: `clothing/{type}/{image-name}.{format}`
+
+## Monitoring and Debugging
+
+### CloudWatch Logs
+Monitor the application through CloudWatch log groups:
+- `/aws/lambda/{stack-name}-WebFrontendFunction-{id}`
+- `/aws/lambda/{stack-name}-VirtualTryOnFunction-{id}`
+- `/aws/lambda/{stack-name}-RecommendFunction-{id}`
+
+### Common Issues
+
+**403 Forbidden Error**:
+- Check API Gateway regional endpoint configuration
+- Verify Lambda function permissions
+
+**Image Upload Fails**:
+- Ensure image is under 1MB
+- Check supported formats (PNG, JPEG, GIF, BMP, WEBP)
+- Verify S3 bucket permissions
+
+**No Recommendations**:
+- Upload clothing images to dataset bucket
+- Check bucket structure matches expected format
 
 ## Customization
 
 ### Adding New Clothing Types
+1. Update the clothing type validation in `virtual_tryon_lambda.py`
+2. Add new categories to the dataset bucket structure
+3. Update the chatbot instructions in `streamlit_lambda.py`
 
-To add new clothing types:
-1. Update the clothing type dropdown in the HTML template in `streamlit_lambda.py`
-2. Modify the `apply_virtual_clothing` function in `virtual_tryon_lambda.py` to handle the new clothing type
+### Modifying AI Prompts
+Edit the prompts in:
+- `virtual_tryon_lambda.py` - Virtual try-on instructions
+- `recommend.py` - Style analysis prompts
+
+### Changing Image Limits
+Update size limits in:
+- `streamlit_lambda.py` - Frontend validation (JavaScript)
+- `store_uploaded_image()` - Backend validation
+
+## Security Considerations
+
+- **Image Storage**: Implement S3 lifecycle policies to delete old images
+- **Authentication**: Add user authentication for production use
+- **Input Validation**: Images are validated for format and size
+- **CORS**: Configured for web browser access
+- **IAM**: Functions use least-privilege permissions
+
+## Cost Optimization
+
+- **S3 Lifecycle**: Set up automatic deletion of old images
+- **Lambda Memory**: Adjust memory allocation based on usage patterns
+- **API Gateway**: Monitor request patterns and optimize caching
+- **Bedrock**: Monitor AI model usage and costs
+
+## Troubleshooting
+
+### Local Testing
+```bash
+# Start API locally
+sam local start-api
+
+# Test specific function
+sam local invoke WebFrontendFunction -e events/test-event.json
+```
+
+### Deployment Issues
+```bash
+# Clean build
+sam build --use-container
+
+# Force redeploy
+sam deploy --force-upload
+```
+
+### Log Analysis
+```bash
+# View recent logs
+sam logs -n WebFrontendFunction --start-time '10min ago' --tail
+```
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Make changes and test locally
+4. Submit a pull request
+
+## License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
