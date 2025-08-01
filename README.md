@@ -220,8 +220,6 @@ Update size limits in:
 - **Bedrock**: Monitor AI model usage and costs
 
 
-```
-
 ## Contributing
 
 1. Fork the repository
