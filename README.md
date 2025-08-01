@@ -219,30 +219,7 @@ Update size limits in:
 - **API Gateway**: Monitor request patterns and optimize caching
 - **Bedrock**: Monitor AI model usage and costs
 
-## Troubleshooting
 
-### Local Testing
-```bash
-# Start API locally
-sam local start-api
-
-# Test specific function
-sam local invoke WebFrontendFunction -e events/test-event.json
-```
-
-### Deployment Issues
-```bash
-# Clean build
-sam build --use-container
-
-# Force redeploy
-sam deploy --force-upload
-```
-
-### Log Analysis
-```bash
-# View recent logs
-sam logs -n WebFrontendFunction --start-time '10min ago' --tail
 ```
 
 ## Contributing
