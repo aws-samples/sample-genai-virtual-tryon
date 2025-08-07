@@ -380,11 +380,14 @@ def get_html_content():
                         if (response.ok) {
                             addMessage(message, true);
                             
+                            // Display the uploaded image
+                            const imgElement = `<img src="data:image/jpeg;base64,${base64Data}" style="max-width: 200px; border-radius: 10px; margin: 10px 0;">`;
+                            
                             if (!userPhoto || imageType === 'person') {
-                                addMessage('Great! Now please upload the clothing item you want to try on.');
+                                addMessage(`Great! Here's your photo:<br>${imgElement}<br>Now please upload the clothing item you want to try on.`);
                                 conversationState = 'user_photo_uploaded';
                             } else {
-                                addMessage('Perfect! Processing your virtual try-on...');
+                                addMessage(`Perfect! Here's your clothing item:<br>${imgElement}<br>Processing your virtual try-on...`);
                                 // Automatically trigger virtual try-on
                                 await handleVirtualTryOn();
                             }
