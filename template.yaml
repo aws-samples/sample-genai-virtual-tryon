@@ -50,7 +50,7 @@ Resources:
       CodeUri: ./
       Handler: virtual_tryon_lambda.lambda_handler
       Runtime: python3.9
-      Timeout: 30
+      Timeout: 180
       MemorySize: 1024
       Environment:
         Variables:
@@ -67,13 +67,12 @@ Resources:
               Action:
                 - bedrock:InvokeModel
               Resource: '*'
-      Events:
-        ApiEvent:
-          Type: Api
-          Properties:
-            Path: /virtual-tryon
-            Method: post
-            RestApiId: !Ref VirtualTryOnApi
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: 'arn:aws:bedrock:*::foundation-model/amazon.nova-canvas-v1:0'
+
 
   # Lambda function for recommendations
   RecommendFunction:
@@ -82,7 +81,7 @@ Resources:
       CodeUri: ./
       Handler: recommend.lambda_handler
       Runtime: python3.9
-      Timeout: 30
+      Timeout: 180
       MemorySize: 1024
       Environment:
         Variables:
@@ -106,7 +105,7 @@ Resources:
       CodeUri: ./
       Handler: streamlit_lambda.lambda_handler
       Runtime: python3.9
-      Timeout: 30
+      Timeout: 180
       MemorySize: 512
       Description: "Web frontend function - v2"
       Environment:
@@ -117,9 +116,9 @@ Resources:
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
       Policies:
         - LambdaInvokePolicy:
-            FunctionName: !Ref VirtualTryOnFunction
-        - LambdaInvokePolicy:
             FunctionName: !Ref RecommendFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref VirtualTryOnFunction 
         - S3CrudPolicy:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
@@ -161,12 +160,7 @@ Resources:
             Path: /upload
             Method: options
             RestApiId: !Ref VirtualTryOnApi
-        CatchAllEvent:
-          Type: Api
-          Properties:
-            Path: /{proxy+}
-            Method: any
-            RestApiId: !Ref VirtualTryOnApi
+
 
   # API Gateway for the application
   VirtualTryOnApi:

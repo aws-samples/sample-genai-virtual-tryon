@@ -15,7 +15,6 @@ s3 = boto3.client('s3')
 lambda_client = boto3.client('lambda')
 
 # Configuration
-VIRTUAL_TRYON_FUNCTION = os.environ.get('VIRTUAL_TRYON_FUNCTION')
 RECOMMEND_FUNCTION = os.environ.get('RECOMMEND_FUNCTION')
 UPLOAD_BUCKET = os.environ.get('UPLOAD_BUCKET_NAME')
 PROCESSED_BUCKET = os.environ.get('PROCESSED_BUCKET_NAME')
@@ -31,6 +30,20 @@ def generate_presigned_url(bucket, key, expiration=3600):
     except Exception as e:
         print(f"Error generating presigned URL: {str(e)}")
         return None
+
+def handle_virtual_tryon_simple(body):
+    """Simple virtual try-on handler"""
+    response = lambda_client.invoke(
+        FunctionName=os.environ.get('VIRTUAL_TRYON_FUNCTION', 'VirtualTryOnFunction'),
+        Payload=json.dumps({'body': json.dumps(body)})
+    )
+    result = json.loads(response['Payload'].read())
+    return {
+        'statusCode': result.get('statusCode', 200),
+        'headers': {'Access-Control-Allow-Origin': '*'},
+        'body': result.get('body', '{}')
+    }
+
 
 def lambda_handler(event, context):
     """Lambda handler for the chatbot interface"""
@@ -92,6 +105,9 @@ def lambda_handler(event, context):
                 body = json.loads(raw_body)
                 request_keys = list(body.keys())
                 print(f"Request body keys: {request_keys}")
+                body = json.loads(raw_body)
+                print(f"Full request body: {body}")  # Adding this line for debugging
+
                 
                 if path.endswith('/recommend'):
                     print("Routing to recommendations")
@@ -104,14 +120,25 @@ def lambda_handler(event, context):
                         'body': json.dumps({'message': 'Test upload successful'})
                     }
                 elif 'image' in body and 'image_type' in body:
-                    print("Routing to upload handler based on body content")
+                    print("Routing to image upload")
                     return handle_image_upload(event)
+                elif 'person_image' in body and 'clothing_image' in body:
+                    print("Routing to upload handler based on body content")
+                    return handle_virtual_tryon_simple(body)
                 else:
-                    print(f"Routing to virtual try-on for path: {path}")
-                    return handle_virtual_tryon(event)
-            except:
-                print(f"Routing to virtual try-on (JSON parse failed)")
-                return handle_virtual_tryon(event)
+                    print(f"Unknown request - returning error")
+                    return {
+                        'statusCode': 400,
+                        'headers': {'Access-Control-Allow-Origin': '*'},
+                        'body': json.dumps({'error': 'Unknown request type'})
+                    }
+            except Exception as parse_error:
+                print(f"JSON parse failed: {str(parse_error)}")
+                return {
+                    'statusCode': 400,
+                    'headers': {'Access-Control-Allow-Origin': '*'},
+                    'body': json.dumps({'error': 'Invalid JSON format'})
+                }
     
         return {
             'statusCode': 405,
@@ -287,7 +314,7 @@ def get_html_content():
                     return;
                 }
                 
-                if (file.size > 1 * 1024 * 1024) {
+                if (file.size > 6 * 1024 * 1024) {
                     addMessage('Please upload an image smaller than 1MB.');
                     return;
                 }
@@ -340,7 +367,7 @@ def get_html_content():
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
                                 user_id: userId,
-                                image: base64Data.substring(0, 1000), // Send only first 1000 chars for testing
+                                image: base64Data, // Send only first 1000 chars for testing
                                 image_type: imageType
                             })
                         });
@@ -357,9 +384,11 @@ def get_html_content():
                                 addMessage('Great! Now please upload the clothing item you want to try on.');
                                 conversationState = 'user_photo_uploaded';
                             } else {
-                                addMessage('Perfect! Now please type what type of clothing this is:<br>• shirt<br>• dress<br>• jacket<br>• pants');
-                                conversationState = 'ready_for_tryon';
+                                addMessage('Perfect! Processing your virtual try-on...');
+                                // Automatically trigger virtual try-on
+                                await handleVirtualTryOn();
                             }
+
                         } else {
                             const errorMsg = result.error || result.message || 'Unknown error occurred';
                             addMessage('Error storing image: ' + errorMsg);
@@ -396,33 +425,48 @@ def get_html_content():
             }
         }
 
-        async function handleVirtualTryOn(clothingType) {
+        async function handleVirtualTryOn() {
+            console.log('=== VIRTUAL TRY-ON STARTED ===');
+            console.log('userPhoto exists:', !!userPhoto);
+            console.log('clothingPhoto exists:', !!clothingPhoto);
+            
             showTyping();
             try {
-                const response = await fetch('/', {
+                const currentUrl = window.location.origin + window.location.pathname;
+                console.log('Making request to:', currentUrl);
+                
+                const requestBody = {
+                    user_id: 'chat_user_' + Date.now(),
+                    person_image: userPhoto,
+                    clothing_image: clothingPhoto
+                };
+                console.log('Request body keys:', Object.keys(requestBody));
+                
+                const response = await fetch(currentUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        user_id: 'chat_user_' + Date.now(),
-                        clothing_type: clothingType,
-                        person_image: userPhoto,
-                        clothing_image: clothingPhoto
-                    })
+                    body: JSON.stringify(requestBody)
                 });
+                
+                console.log('Response status:', response.status);
                 const data = await response.json();
+                console.log('Response data:', data);
+                
                 removeTyping();
                 if (data.processed_image_url) {
                     const recommendBtn = '<button onclick="getRecommendations()" class="recommend-btn" style="margin-top: 10px; padding: 8px 16px; background-color: #2196F3; color: white; border: none; border-radius: 5px; cursor: pointer;">Get Similar Items</button>';
-                    addMessage(`Here's how the ${clothingType} looks on you!<br><img src="${data.processed_image_url}" class="result-image"><br>${recommendBtn}`);
+                    addMessage(`Here's your virtual try-on result!<br><img src="${data.processed_image_url}" class="result-image"><br>${recommendBtn}`);
                     conversationState = 'tryon_complete';
                 } else {
                     addMessage('Sorry, I couldn\\'t process the virtual try-on. Please try again.');
                 }
             } catch (error) {
+                console.error('Virtual try-on error:', error);
                 removeTyping();
                 addMessage('Sorry, there was an error. Please try again.');
             }
         }
+
 
         async function getRecommendations() {
             showTyping();
@@ -678,56 +722,3 @@ def store_uploaded_image(image_base64, user_id, image_type):
     except Exception as e:
         logger.error(f"Unexpected error in store_uploaded_image: {str(e)}")
         return None
-
-def handle_virtual_tryon(event):
-    """Handle virtual try-on requests"""
-    logger.info("Processing virtual try-on request")
-    try:
-        body = json.loads(event.get('body', '{}'))
-
-        
-        # Store images immediately when received
-        user_id = body.get('user_id')
-        person_image = body.get('person_image')
-        clothing_image = body.get('clothing_image')
-        
-        if person_image:
-            person_url = store_uploaded_image(person_image, user_id, 'person')
-            logger.info(f"Person image stored: {person_url}")
-            
-        if clothing_image:
-            clothing_url = store_uploaded_image(clothing_image, user_id, 'clothing')
-            logger.info(f"Clothing image stored: {clothing_url}")
-        
-        response = lambda_client.invoke(
-            FunctionName=VIRTUAL_TRYON_FUNCTION,
-            InvocationType='RequestResponse',
-            Payload=json.dumps({'body': json.dumps(body)})
-        )
-        
-        payload = json.loads(response['Payload'].read().decode('utf-8'))
-        body_content = json.loads(payload.get('body', '{}'))
-        
-        # Generate presigned URLs for images
-        if payload.get('statusCode') == 200:
-            processed_s3_url = body_content.get('processed_image_url', '')
-            if processed_s3_url.startswith('s3://'):
-                parts = processed_s3_url.replace('s3://', '').split('/', 1)
-                bucket, key = parts[0], parts[1]
-                presigned_url = generate_presigned_url(bucket, key)
-                if presigned_url:
-                    body_content['processed_image_url'] = presigned_url
-        
-        logger.info(f"Virtual try-on response status: {payload.get('statusCode')}")
-        return {
-            'statusCode': payload.get('statusCode', 500),
-            'headers': {'Access-Control-Allow-Origin': '*'},
-            'body': json.dumps(body_content)
-        }
-    except Exception as e:
-        logger.error(f"Error in handle_virtual_tryon: {str(e)}")
-        return {
-            'statusCode': 500,
-            'headers': {'Access-Control-Allow-Origin': '*'},
-            'body': json.dumps({'error': str(e)})
-        }
