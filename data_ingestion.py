@@ -11,6 +11,8 @@ import time
 import random
 from botocore.exceptions import ClientError
 
+INDEX_NAME = os.environ.get('INDEX_NAME', 'fashion-products')
+
 # Set up logging
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -18,62 +20,45 @@ logger.setLevel(logging.INFO)
 def lambda_handler(event, context):
     try:
         logger.info("🚀 Starting data ingestion process...")
-        
+
         # Initialize clients
         s3 = boto3.client('s3')
         bedrock = boto3.client('bedrock-runtime')
         
-        dataset_bucket = os.environ['DATASET_BUCKET']
+        dataset_bucket = (
+            os.environ.get('DATASET_BUCKET')
+            or os.environ.get('DATASET_BUCKET_NAME')
+        )
+        if not dataset_bucket:
+            raise RuntimeError("Dataset bucket env var not set (DATASET_BUCKET[_NAME])")
         opensearch_endpoint = os.environ['OPENSEARCH_ENDPOINT']
         
         # Load dataset
         try:
             logger.info("📥 Loading dataset from S3...")
+            # Load Kaggle styles.csv
+            # Load our processed dataset (has image_url=images/<id>.png)
             response = s3.get_object(Bucket=dataset_bucket, Key='fashion_dataset.csv')
             csv_content = response['Body'].read().decode('utf-8')
             csv_reader = csv.DictReader(StringIO(csv_content))
-            
-            # Get headers
-            logger.info("📋 CSV Headers:")
-            headers = csv_reader.fieldnames
-            logger.info(str(headers))
-            
-            # Load data rows once
-            data_rows = list(csv_reader)
-            
-            # Log first row
-            if data_rows:
-                logger.info("📋 First row sample:")
-                logger.info(json.dumps(data_rows[0], indent=2))
-            
-            # Check S3 contents
-            logger.info("📦 S3 bucket contents:")
-            s3_contents = s3.list_objects_v2(Bucket=dataset_bucket)
-            for item in s3_contents.get('Contents', []):
-                logger.info(f"  - {item['Key']}")
-            
-            # Check image paths
-            logger.info("🔍 Checking image paths in CSV:")
-            for i, row in enumerate(data_rows[:5]):
-                logger.info(f"Row {i + 1} image_url: {row.get('image_url')}")
+            all_rows = list(csv_reader)
 
-            # Check S3 images
-            logger.info("🔍 Checking images in S3:")
-            try:
-                s3_images = s3.list_objects_v2(
-                    Bucket=dataset_bucket,
-                    Prefix='images/',
-                    MaxKeys=5
-                )
-                for item in s3_images.get('Contents', []):
-                    logger.info(f"S3 image: {item['Key']}")
-            except Exception as e:
-                logger.warning(f"Could not list S3 images: {e}")
-
-            # Process fewer items for testing
-            max_items = min(50, len(data_rows))
+            # Keep only rows that actually have an image in S3: images/<id>.png
+            # (Kaggle "small" set uses 10000+ ids and PNG files in your bucket)
+            # Keep only rows whose image_url exists (from fashion_dataset.csv)
+            def row_has_image(r):
+                try:
+                    key = r.get('image_url') or f"images/{r['id']}.png"
+                    s3.head_object(Bucket=dataset_bucket, Key=key)
+                    return True
+                except Exception:
+                    return False
+            data_rows = [r for r in all_rows if row_has_image(r)]
+            # Index more than 50 so kNN has variety (tweak as you like)
+            max_items = min(1000, len(data_rows))
             data_rows = data_rows[:max_items]
-            
+            logger.info(f":white_check_mark: Loaded {len(data_rows)} items from Kaggle styles.csv with images present")
+                        
             logger.info(f"✅ Loaded {len(data_rows)} items from dataset")
             
         except Exception as e:
@@ -85,7 +70,7 @@ def lambda_handler(event, context):
         
         # Initialize OpenSearch
         opensearch_client = get_opensearch_client(opensearch_endpoint)
-        setup_opensearch_index(opensearch_client, "fashion-products")
+        setup_opensearch_index(opensearch_client, INDEX_NAME)
         
         # Process items in smaller batches
         batch_size = 10
@@ -123,7 +108,7 @@ def lambda_handler(event, context):
                         # Create and index document
                         doc = create_document(row, description, embedding, index)
                         opensearch_client.index(
-                            index="fashion-products",
+                            index=INDEX_NAME,
                             body=doc
                         )
                         successful_indexing += 1
@@ -326,31 +311,78 @@ def create_embedding_text(row):
     
     return text.strip()
 
-def create_document(row, description, embedding, index):
-    """Create document for OpenSearch indexing"""
-    price = 29.99  # default
-    if row.get('price'):
-        try:
-            price_str = str(row['price']).replace('$', '').replace(',', '').strip()
-            if price_str and price_str.lower() not in ['nan', 'none', '']:
-                price = float(price_str)
-        except (ValueError, TypeError):
-            pass
-    
-    clean_product_id = str(row.get('id', index)).replace('/', '_').replace(' ', '_')[:64]
-    
+def create_document(row, description, embedding, idx):
+    # Kaggle columns: id, gender, masterCategory, subCategory, articleType, baseColour, season, usage, productDisplayName, ...
+    # Image files are PNG in your bucket.
     return {
-        "product_id": clean_product_id,
-        "name": str(row.get('productDisplayName', 'Fashion Item')),
-        "category": str(row.get('masterCategory', 'Apparel')),
-        "subcategory": str(row.get('subCategory', 'General')),
-        "article_type": str(row.get('articleType', 'Clothing')),
+        "product_id": str(row.get('id')),
+        "name": row.get('productDisplayName') or f"Item {row.get('id')}",
+        "category": row.get('masterCategory') or "Apparel",
+        "subcategory": row.get('subCategory') or "General",
+        "article_type": row.get('articleType') or "Clothing",
         "description": description,
-        "price": price,
-        "image_url": str(row.get('image_url', f'images/{index}.jpg')),
-        "color": str(row.get('baseColour', 'Multi')),
-        "season": str(row.get('season', 'All')),
-        "usage": str(row.get('usage', 'Casual')),
-        "gender": str(row.get('gender', 'Unisex')),
+        "price": float(row.get('price')) if row.get('price') not in (None,'', '0') else compute_price(row),
+        "image_url": row.get('image_url') or f"images/{row.get('id')}.png",
+        "color": row.get('baseColour'),
+        "season": row.get('season'),
+        "usage": row.get('usage'),
+        "gender": row.get('gender'),
         "embedding": embedding
     }
+
+def check_image_paths(event, context):
+    """Check image paths in dataset"""
+    try:
+        s3 = boto3.client('s3')
+        dataset_bucket = os.environ['DATASET_BUCKET']
+        
+        # Load dataset
+        response = s3.get_object(Bucket=dataset_bucket, Key='fashion_dataset.csv')
+        csv_content = response['Body'].read().decode('utf-8')
+        csv_reader = csv.DictReader(StringIO(csv_content))
+        data_rows = list(csv_reader)
+        
+        # Check first few rows
+        for i, row in enumerate(data_rows[:5]):
+            logger.info(f"Row {i + 1}:")
+            logger.info(f"  Image URL: {row.get('image_url')}")
+            
+            # Try to check if image exists
+            try:
+                s3.head_object(Bucket=dataset_bucket, Key=row.get('image_url', ''))
+                logger.info(f"  ✅ Image exists in S3")
+            except Exception as e:
+                logger.warning(f"  ❌ Image not found in S3: {str(e)}")
+        
+        return {
+            'statusCode': 200,
+            'body': json.dumps({
+                'message': 'Image path check complete',
+                'total_rows': len(data_rows),
+                'sample_image_url': data_rows[0].get('image_url') if data_rows else None
+            })
+        }
+    except Exception as e:
+        return {
+            'statusCode': 500,
+            'body': json.dumps({'error': str(e)})
+        }
+
+def compute_price(row):
+    """Return a realistic price based on article/subcategory."""
+    article = (row.get('articleType') or '').lower()
+    subcat  = (row.get('subCategory') or '').lower()
+    base = 40.0
+    if any(k in article for k in ['jean', 'trouser', 'chino', 'pant']): base = 55
+    elif 'dress' in article or 'dress' in subcat: base = 75
+    elif any(k in article for k in ['tshirt', 't-shirt', 'tee']): base = 20
+    elif any(k in article for k in ['shirt', 'blouse']): base = 35
+    elif any(k in article for k in ['skirt', 'short']): base = 30
+    elif any(k in article for k in ['jacket', 'coat', 'hoodie', 'sweater']): base = 65
+    elif any(k in article for k in ['shoe', 'sneaker', 'heel', 'boot']): base = 80
+    # add small variation by id so same type has varied prices
+    try:
+        pid = int(row.get('id', 0))
+    except:
+        pid = 0
+    return round(base * (1.0 + ((pid % 11) - 5) * 0.02), 2)

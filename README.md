@@ -44,7 +44,13 @@ sam deploy --guided
 sam deploy
 ```
 
-### 4. Access the Application
+### 4. Upload Dataset
+Run both commands to upload the dataset and images
+
+python upload_small_dataset.py                                                                                                                                                    
+python upload_images.py      
+
+### 5. Access the Application
 After deployment, SAM will output the web application URL:
 ```
 WebAppUrl: https://{api-id}.execute-api.{region}.amazonaws.com/dev/

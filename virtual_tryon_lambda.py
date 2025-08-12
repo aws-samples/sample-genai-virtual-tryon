@@ -5,13 +5,16 @@ import os
 import datetime
 import uuid
 import io
+from PIL import Image
 
 bedrock = boto3.client("bedrock-runtime")
 s3 = boto3.client("s3")
 rekognition = boto3.client("rekognition")
 
-upload_bucket = os.environ.get("UPLOAD_BUCKET_NAME")
-output_bucket = os.environ.get("PROCESSED_BUCKET_NAME")
+upload_bucket  = os.environ.get("UPLOAD_BUCKET_NAME")
+output_bucket  = os.environ.get("PROCESSED_BUCKET_NAME")
+dataset_bucket = os.environ.get("DATASET_BUCKET_NAME")  # <-- NEW
+
 
 def get_base64_from_s3(key, bucket):
     response = s3.get_object(Bucket=bucket, Key=key)
@@ -70,6 +73,31 @@ def detect_garment_type(image_key, bucket):
     else:
         return "FULL_BODY"  # Default to FULL_BODY if no specific match
 
+def normalize_base64_image(b64_str, min_w=512, max_w=4096, max_h=4096, jpeg_quality=90):
+    """Ensure image width is within [min_w, max_w] (and height <= max_h), convert to JPEG, return base64."""
+    raw = base64.b64decode(b64_str)
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    w, h = img.size
+    # Scale by width first
+    if w < min_w:
+        scale = float(min_w) / float(w)
+        w, h = int(round(w * scale)), int(round(h * scale))
+        img = img.resize((w, h), Image.LANCZOS)
+    elif w > max_w:
+        scale = float(max_w) / float(w)
+        w, h = int(round(w * scale)), int(round(h * scale))
+        img = img.resize((w, h), Image.LANCZOS)
+    # Clamp height if needed
+    if h > max_h:
+        scale = float(max_h) / float(h)
+        w, h = int(round(w * scale)), max_h
+        img = img.resize((w, h), Image.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=jpeg_quality)
+    out.seek(0)
+    return base64.b64encode(out.getvalue()).decode("utf-8")
+
+
 def lambda_handler(event, context):
     print("=== VIRTUAL TRY-ON FUNCTION CALLED ===")
     
@@ -77,11 +105,11 @@ def lambda_handler(event, context):
         # Parse the incoming request body
         body = json.loads(event.get('body', '{}'))
         
-        # Get base64 images from request
-        person_image = body.get('person_image')
-        clothing_image = body.get('clothing_image')
-        
-        if not person_image or not clothing_image:
+        # Get images from request
+        person_image         = body.get('person_image')
+        clothing_image       = body.get('clothing_image')       # base64 path (old)
+        clothing_dataset_key = body.get('clothing_dataset_key') # NEW: s3 key from dataset
+        if not person_image or (not clothing_image and not clothing_dataset_key):
             return {
                 "statusCode": 400,
                 "headers": {"Access-Control-Allow-Origin": "*"},
@@ -91,18 +119,34 @@ def lambda_handler(event, context):
         # Save incoming images to S3 first
         timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         unique_id = str(uuid.uuid4())[:8]
-        
         # Save person image
         user_image_key = f"uploads/person/{timestamp}-{unique_id}.jpg"
         save_base64_image_to_s3(person_image, user_image_key, upload_bucket)
-
-        # Save clothing image
-        reference_image_key = f"uploads/clothing/{timestamp}-{unique_id}.jpg"
-        save_base64_image_to_s3(clothing_image, reference_image_key, upload_bucket)
-
-        # Get base64 encoded images from S3
         user_image_base64 = get_base64_from_s3(user_image_key, upload_bucket)
-        reference_image_base64 = get_base64_from_s3(reference_image_key, upload_bucket)
+        user_image_base64 = normalize_base64_image(user_image_base64)         # <-- normalize
+        # (optional) overwrite S3 with normalized bytes for consistency in logs/rekognition
+        save_base64_image_to_s3(user_image_base64, user_image_key, upload_bucket)
+        # Determine clothing reference image source
+        if clothing_dataset_key:
+            if not dataset_bucket:
+                return {
+                    "statusCode": 500,
+                    "headers": {"Access-Control-Allow-Origin": "*"},
+                    "body": json.dumps({"error": "DATASET_BUCKET_NAME not configured"})
+                }
+            raw_b64 = get_base64_from_s3(clothing_dataset_key, dataset_bucket)
+            reference_image_base64 = normalize_base64_image(raw_b64)          # <-- normalize
+            reference_image_key = f"uploads/clothing/{timestamp}-{unique_id}.jpg"
+            save_base64_image_to_s3(reference_image_base64, reference_image_key, upload_bucket)
+        else:
+            reference_image_key = f"uploads/clothing/{timestamp}-{unique_id}.jpg"
+            # Save what the browser sent, then read-back & normalize to enforce dims
+            save_base64_image_to_s3(clothing_image, reference_image_key, upload_bucket)
+            raw_b64 = get_base64_from_s3(reference_image_key, upload_bucket)
+            reference_image_base64 = normalize_base64_image(raw_b64)          # <-- normalize
+            save_base64_image_to_s3(reference_image_base64, reference_image_key, upload_bucket)
+
+
 
         # Detect garment type
         garment_class = detect_garment_type(reference_image_key, upload_bucket)
