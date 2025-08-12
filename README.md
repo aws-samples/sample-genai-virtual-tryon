@@ -45,10 +45,13 @@ sam deploy
 ```
 
 ### 4. Upload Dataset
-Run both commands to upload the dataset and images
+```bash
 
-python upload_small_dataset.py                                                                                                                                                    
+# Run both commands to upload the dataset and images. Please note the images will take sometime to upload as it is uploading over 10,000 images
+
+python upload_small_dataset.py                                                                                                                                                     
 python upload_images.py      
+```
 
 ### 5. Access the Application
 After deployment, SAM will output the web application URL:
