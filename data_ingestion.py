@@ -10,6 +10,47 @@ import base64
 import time
 import random
 from botocore.exceptions import ClientError
+import re
+
+def normalize_article(s: str) -> str:
+    k = (s or "").lower().strip()
+    if k in ("tee", "t", "tshirt", "t-shirt", "tshirts"): return "Tshirts"
+    if k in ("hoodie", "hoodies"): return "Hoodies"
+    if k in ("jean", "jeans", "denim"): return "Jeans"
+    if k in ("trouser", "trousers", "pants", "chino", "chinos"): return "Trousers"
+    if k in ("skirt", "skirts"): return "Skirts"
+    if k in ("dress", "dresses"): return "Dresses"
+    if k in ("sweater", "jumpers", "jumper", "knit", "pullover"): return "Sweaters"
+    if k in ("jacket", "jackets"): return "Jackets"
+    return k.capitalize() if k else "Clothing"
+def infer_subcategory(article_type: str) -> str:
+    a = normalize_article(article_type)
+    if a in ("Jeans", "Trousers", "Skirts", "Shorts", "Leggings", "Track Pants"):
+        return "Bottomwear"
+    if a in ("Dresses", "Jumpsuits"):
+        return "Dresses"
+    return "Topwear"
+def parse_from_filename(key: str):
+    """
+    Expect keys like: images/black_hoodie_001.png
+    Returns a dict with id, color, articleType, displayName.
+    """
+    fname = os.path.basename(key)
+    stem  = os.path.splitext(fname)[0]           # black_hoodie_001
+    parts = re.split(r"[_\-]+", stem)            # ['black','hoodie','001']
+    color_raw   = parts[0] if len(parts) >= 1 else "Multi"
+    article_raw = parts[1] if len(parts) >= 2 else "Clothing"
+    pid_raw     = parts[-1] if parts and parts[-1].isdigit() else stem
+    color   = color_raw.capitalize()
+    article = normalize_article(article_raw)
+    name    = f"{color} {article}"
+    return {
+        "id": pid_raw,
+        "baseColour": color,
+        "articleType": article,
+        "productDisplayName": name
+    }
+
 
 INDEX_NAME = os.environ.get('INDEX_NAME', 'fashion-products')
 
@@ -33,40 +74,51 @@ def lambda_handler(event, context):
             raise RuntimeError("Dataset bucket env var not set (DATASET_BUCKET[_NAME])")
         opensearch_endpoint = os.environ['OPENSEARCH_ENDPOINT']
         
-        # Load dataset
+        # Load dataset by scanning S3 images/
         try:
-            logger.info("📥 Loading dataset from S3...")
-            # Load Kaggle styles.csv
-            # Load our processed dataset (has image_url=images/<id>.png)
-            response = s3.get_object(Bucket=dataset_bucket, Key='fashion_dataset.csv')
-            csv_content = response['Body'].read().decode('utf-8')
-            csv_reader = csv.DictReader(StringIO(csv_content))
-            all_rows = list(csv_reader)
-
-            # Keep only rows that actually have an image in S3: images/<id>.png
-            # (Kaggle "small" set uses 10000+ ids and PNG files in your bucket)
-            # Keep only rows whose image_url exists (from fashion_dataset.csv)
-            def row_has_image(r):
-                try:
-                    key = r.get('image_url') or f"images/{r['id']}.png"
-                    s3.head_object(Bucket=dataset_bucket, Key=key)
-                    return True
-                except Exception:
-                    return False
-            data_rows = [r for r in all_rows if row_has_image(r)]
-            # Index more than 50 so kNN has variety (tweak as you like)
+            logger.info(":inbox_tray: Scanning dataset bucket images/ for items...")
+            paginator = s3.get_paginator('list_objects_v2')
+            pages = paginator.paginate(Bucket=dataset_bucket, Prefix='images/')
+            data_rows = []
+            for page in pages:
+                for obj in page.get('Contents', []):
+                    key = obj['Key']
+                    if not key.lower().endswith(('.png', '.jpg', '.jpeg', '.webp')):
+                        continue
+                    meta = parse_from_filename(key)
+                    row = {
+                        'id': meta['id'],
+                        'gender': 'Unisex',
+                        'masterCategory': 'Apparel',
+                        'subCategory': infer_subcategory(meta['articleType']),
+                        'articleType': meta['articleType'],
+                        'baseColour': meta['baseColour'],
+                        'season': 'All',
+                        'usage': 'Casual',
+                        'productDisplayName': meta['productDisplayName'],
+                        'price': '',                       # let compute_price(...) handle it later
+                        'image_url': key                   # <-- THIS IS THE ACTUAL S3 KEY
+                    }
+                    data_rows.append(row)
+            if not data_rows:
+                raise RuntimeError("No image files found under images/")
+            # Index up to 1000 (tweak as you like)
             max_items = min(1000, len(data_rows))
             data_rows = data_rows[:max_items]
-            logger.info(f":white_check_mark: Loaded {len(data_rows)} items from Kaggle styles.csv with images present")
-                        
-            logger.info(f"✅ Loaded {len(data_rows)} items from dataset")
-            
+            logger.info(f":white_check_mark: Found {len(data_rows)} image items in s3://{dataset_bucket}/images/")
         except Exception as e:
-            logger.error(f"❌ Error loading dataset: {e}")
+            logger.error(f":x: Error scanning images: {e}")
             return {
                 'statusCode': 500,
-                'body': json.dumps(f'Error loading dataset: {str(e)}')
+                'body': json.dumps(f'Error scanning images: {str(e)}')
             }
+
+
+
+
+
+
+
         
         # Initialize OpenSearch
         opensearch_client = get_opensearch_client(opensearch_endpoint)

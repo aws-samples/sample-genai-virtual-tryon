@@ -54,10 +54,26 @@ def detect_garment_type(image_key, bucket):
     )
     
     # Define keywords for each garment type
-    footwear_keywords = ['shoe', 'shoes', 'boot', 'boots', 'footwear', 'sneaker', 'sandal']
-    upper_body_keywords = ['shirt', 'sweater', 'blouse', 'top', 'hoodie', 't-shirt']
-    lower_body_keywords = ['pants', 'jeans', 'shorts', 'trouser', 'leggings']
-    full_body_keywords = ['dress', 'gown', 'jumpsuit', 'trenchcoat', 'coat', 'jacket', 'suit', 'skirt', 'robe', 'overall']
+    # Define keywords for each garment type
+    footwear_keywords = ['shoe', 'shoes', 'boot', 'boots', 'footwear', 'sneaker', 'sandal', 'heels', 'heel']
+    upper_body_keywords = [
+        'shirt','sweater','blouse','top','hoodie','t-shirt','tee',
+        'jacket','coat','trenchcoat','blazer','cardigan','pullover','sweatshirt'
+    ]
+    lower_body_keywords = [
+        'pants','jeans','shorts','trouser','trousers','leggings','skirt','chinos'
+    ]
+    full_body_keywords = [
+        'dress','gown','jumpsuit','overall','robe'
+        # (intentionally NOT jacket/coat/skirt)
+    ]
+
+
+
+    #footwear_keywords = ['shoe', 'shoes', 'boot', 'boots', 'footwear', 'sneaker', 'sandal']
+    #upper_body_keywords = ['shirt', 'sweater', 'blouse', 'top', 'hoodie', 't-shirt']
+    #lower_body_keywords = ['pants', 'jeans', 'shorts', 'trouser', 'leggings']
+    #full_body_keywords = ['dress', 'gown', 'jumpsuit', 'trenchcoat', 'coat', 'jacket', 'suit', 'skirt', 'robe', 'overall']
     
     # Check for matches in detected labels
     labels = [label['Name'].lower() for label in rekognition_response['Labels']]
@@ -72,6 +88,37 @@ def detect_garment_type(image_key, bucket):
         return "UPPER_BODY"
     else:
         return "FULL_BODY"  # Default to FULL_BODY if no specific match
+
+
+def detect_article_type(image_key, bucket):
+    """Return a specific article_type name matching your index (e.g., 'Jackets', 'Jeans', 'Tshirts')."""
+    resp = s3.get_object(Bucket=bucket, Key=image_key)
+    img_bytes = resp['Body'].read()
+    rek = rekognition.detect_labels(Image={'Bytes': img_bytes}, MaxLabels=25, MinConfidence=65)
+    labels = [l['Name'].lower() for l in rek['Labels']]
+    # Map Rekognition-y words -> index article_type (must match what you index!)
+    ARTICLE_MAP = [
+        ('Jackets',   ['jacket','coat','blazer','trench coat','parka','anorak','outerwear']),
+        ('Hoodies',   ['hoodie','hooded sweatshirt']),
+        ('Sweaters',  ['sweater','jumper','cardigan','pullover','knitwear']),
+        ('Shirts',    ['shirt','dress shirt','button-down','collared shirt','blouse']),
+        ('Tshirts',   ['t-shirt','tee','jersey top','crew neck','graphic tee']),
+        ('Jeans',     ['jeans','denim pants','denim']),
+        ('Trousers',  ['trousers','pants','chinos','slacks','sweatpants','joggers','track pants']),
+        ('Shorts',    ['shorts','bermuda shorts']),
+        ('Skirts',    ['skirt']),
+        ('Leggings',  ['leggings','tights','yoga pants']),
+        ('Dresses',   ['dress','gown','sundress','evening dress']),
+        ('Sneakers',  ['sneaker','trainer','running shoe','athletic shoe']),
+        ('Boots',     ['boot','ankle boot','chelsea boot']),
+        ('Heels',     ['heel','stiletto','pump']),
+        ('Flats',     ['flat','loafer','ballet flat','oxford','derby','moccasin']),
+    ]
+    for artype, synonyms in ARTICLE_MAP:
+        if any(s in labels for s in synonyms):
+            return artype
+    return None
+
 
 def normalize_base64_image(b64_str, min_w=512, max_w=4096, max_h=4096, jpeg_quality=90):
     """Ensure image width is within [min_w, max_w] (and height <= max_h), convert to JPEG, return base64."""
@@ -150,6 +197,10 @@ def lambda_handler(event, context):
 
         # Detect garment type
         garment_class = detect_garment_type(reference_image_key, upload_bucket)
+
+        # detect specific article type to keep recommendations in-family
+        article_type_hint = detect_article_type(reference_image_key, upload_bucket)
+        print(f"Detected article_type_hint: {article_type_hint}")
         print(f"Detected garment type: {garment_class}")
         
         # Prepare Nova Canvas request payload
@@ -191,7 +242,8 @@ def lambda_handler(event, context):
             "body": json.dumps({
                 "message": "Virtual try-on completed successfully",
                 "processed_image_url": presigned_url,
-                "garment_type": garment_class
+                "garment_type": garment_class,
+                "article_type_hint": article_type_hint
             })
         }
 

@@ -447,7 +447,10 @@ def get_html_content():
         </div>
         <div class="chat-input">
             <input type="text" id="messageInput" placeholder="Type clothing type (shirt, dress, jacket, pants) after uploading..." onkeypress="handleKeyPress(event)">
-            <input type="file" id="fileInput" accept="image/png,image/jpeg,image/jpg,image/gif,image/bmp,image/webp" style="display: none;">
+            <input type="file" id="fileInput"
+                   accept="image/png,image/jpeg,image/jpg,image/gif,image/bmp,image/webp"
+                   style="display: none;"
+                   onchange="window.handleFileUpload(event)">
             <button onclick="document.getElementById('fileInput').click()">Upload</button>
             <button onclick="sendMessage()">Send</button>
         </div>
@@ -475,31 +478,31 @@ def get_html_content():
       async function handleFileUpload(event) {
         const file = event.target.files[0];
         if (!file) { event.target.value = ''; return; }
-        if (!file.type.startsWith('image/')) { addMessage('Please upload an image file.'); return; }
-        if (file.size > 6 * 1024 * 1024)    { addMessage('Please upload an image smaller than 6MB.'); return; }
+        if (!file.type.startsWith('image/')) { addMessage('Please upload an image file.'); event.target.value=''; return; }
+        if (file.size > 6 * 1024 * 1024)      { addMessage('Please upload an image smaller than 6MB.'); event.target.value=''; return; }
         const reader = new FileReader();
         reader.onload = async (e) => {
-          const base64Data = e.target.result.split(',')[1];
-          let imageType, humanMsg;
-          if (!userPhoto) {
-            imageType = 'person';
-            humanMsg = 'Your photo uploaded and stored successfully!';
-            userPhoto = base64Data;
-          } else {
-            imageType = 'clothing';
-            humanMsg = 'Clothing item uploaded and stored successfully!';
-            clothingPhoto = base64Data;
-          }
-          // Show preview immediately (don’t wait for network)
-          const imgEl = `<img src="data:image/jpeg;base64,${base64Data}" style="max-width:200px;border-radius:10px;margin:10px 0;">`;
-          if (imageType === 'person') {
-            addMessage(`Great! Here's your photo:<br>${imgEl}<br>Now please upload the clothing item you want to try on.`);
-            conversationState = 'user_photo_uploaded';
-          } else {
-            addMessage(`Perfect! Here's your clothing item:<br>${imgEl}<br>Processing your virtual try-on...`);
-          }
           try {
-            // Build stage-aware URLs like https://.../dev/upload
+            const dataUrl    = e.target.result;              // e.g. "data:image/png;base64,..."
+            const base64Data = dataUrl.split(',')[1];
+            let imageType, humanMsg;
+            if (!userPhoto) {
+              imageType = 'person';
+              humanMsg  = 'Your photo uploaded and stored successfully!';
+              userPhoto = base64Data;
+            } else {
+              imageType    = 'clothing';
+              humanMsg     = 'Clothing item uploaded and stored successfully!';
+              clothingPhoto = base64Data;
+              window.lastTriedOnDatasetKey = '';
+            }
+            // PREVIEW with correct MIME (use the whole dataUrl)
+            const imgEl = `<img src="${dataUrl}" style="max-width:200px;border-radius:10px;margin:10px 0;">`;
+            // Show preview immediately ONLY for clothing (person preview will be shown after upload succeeds)
+            if (imageType !== 'person') {
+            addMessage(`Perfect! Here's your clothing item:<br>${imgEl}<br>Processing your virtual try-on...`);
+            }
+            // Upload to backend
             const apiBase   = (window.location.origin + window.location.pathname).replace(/\/$/, '');
             const uploadUrl = `${apiBase}/upload`;
             console.log('Uploading to:', uploadUrl, 'type:', imageType, 'user:', sessionUserId);
@@ -520,20 +523,35 @@ def get_html_content():
             if (!resp.ok) {
               addMessage('Upload warning: ' + (result.error || result.message || `HTTP ${resp.status}`));
             } else {
-              addMessage(humanMsg, true);
+              if (imageType === 'person') {
+                // Only the person upload gets the success toast + preview prompt
+                addMessage(humanMsg, true);
+                addMessage(`Great! Here's your photo:<br>${imgEl}<br>Now please upload the clothing item you want to try on.`);
+                conversationState = 'user_photo_uploaded';
+              }
+                // For clothing uploads, we already showed the preview + "Processing..." above,
+                // so we intentionally do NOT show the "Clothing item uploaded..." toast here.
             }
-          } catch (err) {
-            console.error('Upload failed:', err);
-            addMessage('Upload error: ' + (err.message || 'Network error'));
-          }
-          // Automatically trigger virtual try-on only after clothing upload
-          if (imageType !== 'person') {
-            await handleVirtualTryOn();
-          }
+            // Auto-trigger try-on after clothing upload
+            if (imageType !== 'person') {
+              await handleVirtualTryOn();
+            }
+            } catch (err) {
+              console.error('Upload failed:', err);
+              addMessage('Upload error: ' + (err.message || 'Network error'));
+            } finally {
+              event.target.value = ''; // allow reselecting same file
+            }
+          };
+        reader.onerror = (e) => {
+          console.error('FileReader error:', e);
+          addMessage('Could not read the selected file.');
+          event.target.value = '';
         };
         reader.readAsDataURL(file);
-        event.target.value = '';
       }
+
+
       const COLOR_WORDS = ['black','blue','navy','white','red','green','pink','grey','gray','brown','maroon','yellow','purple','beige','cream','orange'];
       function parseFilters(text) {
         const t = (text || '').toLowerCase();
@@ -543,7 +561,7 @@ def get_html_content():
         const mUnder = t.match(/under\s*\$?(\d+)/i); if (mUnder) max_price = parseFloat(mUnder[1]);
         const mOver  = t.match(/over\s*\$?(\d+)/i);  if (mOver)  min_price = parseFloat(mOver[1]);
         const mBetween = t.match(/\$?(\d+)\s*-\s*\$?(\d+)/); if (mBetween) { min_price = +mBetween[1]; max_price = +mBetween[2]; }
-        const mType = t.match(/\\b(jeans|dress|shirt|tshirt|t\-shirt|tee|trousers|pants|skirt|shorts|leggings|sweater|hoodie|jacket)\\b/i);
+        const mType = t.match(/\b(jeans|dress|shirt|tshirt|t\-shirt|tee|trousers|pants|skirt|shorts|leggings|sweater|hoodie|jacket|top|blouse|sweatshirt|coat)\b/i);
         const article_hint = mType ? mType[1] : '';
         return { color, min_price, max_price, article_hint };
         }
@@ -588,6 +606,7 @@ def get_html_content():
             removeTyping();
             if (data.processed_image_url) {
               window.lastGarmentType = data.garment_type || '';
+              window.lastArticleTypeHint  = data.article_type_hint || ''; 
               const recommendBtn = '<button onclick="getRecommendations()" class="recommend-btn" style="margin-top: 10px; padding: 8px 16px; border: none; border-radius: 5px; cursor: pointer;">Get Similar Items</button>';
               addMessage(`Here's your virtual try-on result!<br><img src="${data.processed_image_url}" class="result-image"><br>${recommendBtn}`);
               conversationState = 'tryon_complete';
@@ -610,9 +629,11 @@ def get_html_content():
               body: JSON.stringify({
                 user_id: sessionUserId,
                 person_image: userPhoto,
-                clothing_image: clothingPhoto,
+                clothing_image: clothingPhoto,          // may be null
+                clothing_dataset_key: window.lastTriedOnDatasetKey || '',  // NEW
                 clothing_type: lastClothingType || '',
                 garment_type: window.lastGarmentType || '',
+                article_type_hint: window.lastArticleTypeHint || '',
                 filters: window.currentFilters || {}
               })
             });
@@ -623,50 +644,52 @@ def get_html_content():
               data.recommendations.forEach(item => {
                 const img  = item.image_url || '';
                 const key  = (item.image_key || '').replace(/'/g, "\\'");
-                const type = item.type || '';
                 const name = (item.name || '').replace(/'/g, "\\'");
                 html += `
                   <div class="recommendation-item" onclick="tryThisItem('${img.replace(/'/g, "\\'")}', '${key}', '${name}')">
                     <img src="${img}" alt="Similar item">
                     <p class="item-name">${name}</p>
-                    <p style="font-size:12px;margin:5px 0;">${type}</p>
+                    <p style="font-size:12px;margin:5px 0;">${item.type || ''}</p>
                     <button class="recommend-btn" style="margin-top:8px;padding:8px 12px;border-radius:8px;">Try this on</button>
                   </div>`;
-               });
-               html += '</div>';
-               addMessage(html);
-               conversationState = 'ready_for_tryon';
-             } else {
-               addMessage('Sorry, I couldn\'t find similar items. Try uploading another clothing item!');
-             }
-           } catch (error) {
-             removeTyping();
-             addMessage('Sorry, there was an error getting recommendations. Please try again.');
-           }
-          }  
-          async function tryThisItem(imageUrl, imageKey, itemName='') {
-            try {
-              addMessage(itemName ? `Trying on: <b>${itemName}</b>` : 'Trying this item on you...', true);
-              clothingPhoto = null; // don’t send both
-              await handleVirtualTryOn(undefined, imageKey); // pass dataset key to backend
-            } catch (e) {
-              console.error('tryThisItem error:', e);
-              addMessage('Sorry, could not load this item to try on.');
+              });
+              html += '</div>';
+              addMessage(html);
+              conversationState = 'ready_for_tryon';
+            } else {
+              addMessage('Sorry, I couldn\'t find similar items. Try uploading another clothing item!');
             }
+          } catch (error) {
+            removeTyping();
+            addMessage('Sorry, there was an error getting recommendations. Please try again.');
+          }
         }
-        // Make these visible to inline/dynamic onclicks
+        async function tryThisItem(imageUrl, imageKey, itemName='') {
+          try {
+            addMessage(itemName ? `Trying on: <b>${itemName}</b>` : 'Trying this item on you...', true);
+            clothingPhoto = null; // don’t send both
+            // Remember the dataset key for recommendations
+            window.lastTriedOnDatasetKey = imageKey;
+            // Trigger virtual try-on using the dataset key (S3 key from your index)
+            await handleVirtualTryOn(undefined, imageKey);
+          } catch (e) {
+            console.error('tryThisItem error:', e);
+            addMessage('Sorry, could not load this item to try on.');
+          }
+        }
+        //Make functions available to inline HTML
         window.handleFileUpload   = handleFileUpload;
         window.sendMessage        = sendMessage;
         window.getRecommendations = getRecommendations;
         window.tryThisItem        = tryThisItem;
-        // Bind events once the DOM is ready
-        document.addEventListener('DOMContentLoaded', () => {
-          document.getElementById('fileInput')
-                  .addEventListener('change', window.handleFileUpload);
-        });
       </script>
 </body>
 </html>'''
     except Exception as e:
         logger.error(f"Error generating HTML content: {str(e)}")
         return '<html><body><h1>Error loading page</h1></body></html>'
+
+
+
+
+
