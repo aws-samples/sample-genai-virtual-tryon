@@ -32,23 +32,38 @@ def infer_subcategory(article_type: str) -> str:
     return "Topwear"
 def parse_from_filename(key: str):
     """
-    Expect keys like: images/black_hoodie_001.png
-    Returns a dict with id, color, articleType, displayName.
+    Expect keys like: images/ladies_black_hoodie_001.png or men_blue_shirt_002.png
+    Returns a dict with id, color, articleType, displayName, gender.
     """
     fname = os.path.basename(key)
-    stem  = os.path.splitext(fname)[0]           # black_hoodie_001
-    parts = re.split(r"[_\-]+", stem)            # ['black','hoodie','001']
-    color_raw   = parts[0] if len(parts) >= 1 else "Multi"
-    article_raw = parts[1] if len(parts) >= 2 else "Clothing"
-    pid_raw     = parts[-1] if parts and parts[-1].isdigit() else stem
-    color   = color_raw.capitalize()
+    stem  = os.path.splitext(fname)[0]           # ladies_black_hoodie_001
+    parts = re.split(r"[_\-]+", stem)            # ['ladies','black','hoodie','001']
+    
+    # Detect gender from filename
+    gender = "Unisex"
+    if len(parts) >= 1:
+        first_part = parts[0].lower()
+        if first_part in ["ladies", "women", "woman", "female"]:
+            gender = "Women"
+        elif first_part in ["men", "man", "male", "mens"]:
+            gender = "Men"
+    
+    # Parse color and article (skip gender prefix if present)
+    start_idx = 1 if gender != "Unisex" else 0
+    color_raw = parts[start_idx] if len(parts) > start_idx else "Multi"
+    article_raw = parts[start_idx + 1] if len(parts) > start_idx + 1 else "Clothing"
+    pid_raw = parts[-1] if parts and parts[-1].isdigit() else stem
+    
+    color = color_raw.capitalize()
     article = normalize_article(article_raw)
-    name    = f"{color} {article}"
+    name = f"{color} {article}"
+    
     return {
         "id": pid_raw,
         "baseColour": color,
         "articleType": article,
-        "productDisplayName": name
+        "productDisplayName": name,
+        "gender": gender
     }
 
 
@@ -88,7 +103,7 @@ def lambda_handler(event, context):
                     meta = parse_from_filename(key)
                     row = {
                         'id': meta['id'],
-                        'gender': 'Unisex',
+                        'gender': meta['gender'],
                         'masterCategory': 'Apparel',
                         'subCategory': infer_subcategory(meta['articleType']),
                         'articleType': meta['articleType'],

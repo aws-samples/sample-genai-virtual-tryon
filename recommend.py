@@ -171,12 +171,11 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
             if pr_max is not None: r["lte"] = float(pr_max)
             filter_clauses.append({"range": {"price": r}})
 
-        # Gender boost (not a hard filter—keeps results if your data has no gender)
+        # Apply gender filtering to all searches
         gender_should = []
         if gender_hint in ("Men", "Women"):
-            gender_should.append({"terms": {"gender": [gender_hint, "Unisex", "unisex", "UNISEX"]}})
-            gender_should.append({"match_phrase": {"name": gender_hint}})
             filter_clauses.append({"terms": {"gender": [gender_hint, "Unisex"]}})
+            gender_should.append({"terms": {"gender": [gender_hint, "Unisex"]}})
     
         # Resolve forced type
         forced_type = None
@@ -199,11 +198,19 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
                 if any(kv in t for kv in keyset) or any(kv in hint for kv in keyset):
                     forced_type = cand
                     break
-        # STRICT same-type branch (no cross-type fallback)
+        # STRICT same-type and gender branch
         if forced_type:
             strict_must = [{"term": {"article_type": forced_type}}]
             if allowed_categories:
                 strict_must.append({"terms": {"category": allowed_categories}})
+            # Add gender requirement for gender-specific items
+            if gender_hint == "Women" and forced_type in ["Dresses", "Skirts", "Blouses"]:
+                strict_must.append({"term": {"gender": "Women"}})
+            elif gender_hint == "Men" and forced_type in ["Shirts", "Tshirts", "Trousers", "Jeans", "Hoodies", "Jackets"]:
+                strict_must.append({"terms": {"gender": ["Men", "Unisex"]}})
+            elif gender_hint == "Women" and forced_type in ["Tshirts", "Jeans", "Trousers"]:
+                strict_must.append({"terms": {"gender": ["Women", "Unisex"]}})
+            
             strict_query = {
                 "size": num_results,
                 "query": {
@@ -218,7 +225,7 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
                     }
                 }
             }
-            logger.info(f"[STRICT] same-type article_type='{forced_type}'")
+            logger.info(f"[STRICT] article_type='{forced_type}', gender='{gender_hint}' with universal gender filtering")
             resp2 = opensearch_client.search(index=INDEX_NAME, body=strict_query)
             return resp2.get('hits', {}).get('hits', [])
         # ---- Stage 1: broad kNN
@@ -445,31 +452,56 @@ def lambda_handler(event, context):
                     'recommendations': []
                 })
             }
-        # Format recommendations
+        # Format recommendations with deduplication
         recommendations = []
+        seen_ids = set()
         for hit in results:
             source = hit['_source']
+            product_id = source.get('product_id')
+            
+            # Skip duplicates
+            if product_id in seen_ids:
+                continue
+            seen_ids.add(product_id)
+            
             image_key = source.get('image_url') or source.get('imageKey') or ''
             image_url = image_key
+            
+            # Validate image_key exists
+            if not image_key:
+                logger.warning(f"No image_key for product {product_id}")
+                continue
+                
             if image_key and DATASET_BUCKET and not image_key.startswith('http'):
                 try:
+                    # Check if image exists in S3
+                    s3.head_object(Bucket=DATASET_BUCKET, Key=image_key)
                     image_url = s3.generate_presigned_url(
                         'get_object',
                         Params={'Bucket': DATASET_BUCKET, 'Key': image_key},
                         ExpiresIn=3600
                     )
+                    logger.info(f"Generated presigned URL for {image_key}")
                 except Exception as e:
-                    logger.warning(f"Could not presign image {image_key}: {e}")
-            recommendations.append({
-                'id':        source.get('product_id'),
+                    logger.error(f"Image not accessible: {image_key} - {e}")
+                    continue  # Skip items with inaccessible images
+            rec_item = {
+                'id':        product_id,
                 'name':      source.get('name') or source.get('productDisplayName'),
                 'category':  source.get('category') or source.get('masterCategory'),
                 'type':      source.get('article_type') or source.get('articleType'),
                 'color':     source.get('color') or source.get('baseColour'),
-                'image_url': image_url,      # for <img src>
-                'image_key': image_key,      # for server-side try-on fetch
+                'price':     source.get('price', 0),
+                'image_url': image_url,
+                'image_key': image_key,
                 'score':     hit.get('_score', 0)
-            })
+            }
+            logger.info(f"Recommendation item: id={product_id}, image_key='{image_key}'")
+            recommendations.append(rec_item)
+            
+            # Stop once we have enough unique recommendations
+            if len(recommendations) >= 12:
+                break
         response_body = {
             'message': 'Recommendations generated successfully',
             'style_analysis': {

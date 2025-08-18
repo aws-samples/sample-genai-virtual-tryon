@@ -126,6 +126,9 @@ def lambda_handler(event, context):
                 if path.endswith('/recommend'):
                     logger.info("Routing to recommendations handler")
                     return handle_recommendations(event)
+                elif path.endswith('/styling'):
+                    logger.info("Routing to styling handler")
+                    return handle_styling(event)
                 elif 'test' in body and body.get('test') == 'upload':
                     logger.info("Handling test upload request")
                     return {
@@ -166,6 +169,38 @@ def lambda_handler(event, context):
             'statusCode': 500,
             'headers': {'Access-Control-Allow-Origin': '*'},
             'body': json.dumps({'error': f'Internal server error: {str(e)}'})
+        }
+
+def handle_styling(event):
+    """Handle styling tip requests"""
+    logger.info("=== HANDLING STYLING REQUEST ===")
+    try:
+        styling_function = os.environ.get('STYLING_FUNCTION')
+        if not styling_function:
+            return {
+                'statusCode': 500,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Styling function not configured'})
+            }
+        
+        response = lambda_client.invoke(
+            FunctionName=styling_function,
+            Payload=json.dumps(event)
+        )
+        
+        result = json.loads(response['Payload'].read())
+        return {
+            'statusCode': result.get('statusCode', 200),
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': result.get('body', '{}')
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in handle_styling: {str(e)}")
+        return {
+            'statusCode': 500,
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': json.dumps({'error': str(e)})
         }
 
 def handle_recommendations(event):
@@ -565,13 +600,47 @@ def get_html_content():
         const article_hint = mType ? mType[1] : '';
         return { color, min_price, max_price, article_hint };
         }
+        function isStylingQuery(message) {
+          const stylingWords = ['styling', 'style', 'tips', 'advice', 'color', 'match', 'coordinate', 'fashion', 'outfit', 'look'];
+          return stylingWords.some(word => message.toLowerCase().includes(word));
+        }
+        
+        async function getStylingAdvice(query) {
+          showTyping();
+          try {
+            const apiBase = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+            const response = await fetch(`${apiBase}/styling`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: query,
+                person_image: userPhoto,
+                user_gender: null
+              })
+            });
+            const data = await response.json();
+            removeTyping();
+            if (data.advice) {
+              addMessage(data.advice);
+            } else {
+              addMessage('Sorry, I couldn\'t provide styling advice right now.');
+            }
+          } catch (error) {
+            removeTyping();
+            addMessage('Sorry, there was an error getting styling advice.');
+          }
+        }
+        
         async function sendMessage() {
           const input = document.getElementById('messageInput');
           const message = input.value.trim();
           if (!message) return;
           addMessage(message, true);
           input.value = '';
-          if ((conversationState === 'ready_for_tryon' || conversationState === 'tryon_complete') && userPhoto) {
+          
+          if (isStylingQuery(message)) {
+            await getStylingAdvice(message);
+          } else if ((conversationState === 'ready_for_tryon' || conversationState === 'tryon_complete') && userPhoto) {
             lastClothingType = message.toLowerCase();
             window.currentFilters = parseFilters(message);
             await getRecommendations(window.currentFilters);
@@ -650,6 +719,7 @@ def get_html_content():
                     <img src="${img}" alt="Similar item">
                     <p class="item-name">${name}</p>
                     <p style="font-size:12px;margin:5px 0;">${item.type || ''}</p>
+                    <p style="font-size:14px;margin:5px 0;font-weight:bold;color:#667eea;">$${item.price || '0'}</p>
                     <button class="recommend-btn" style="margin-top:8px;padding:8px 12px;border-radius:8px;">Try this on</button>
                   </div>`;
               });
@@ -667,6 +737,10 @@ def get_html_content():
         async function tryThisItem(imageUrl, imageKey, itemName='') {
           try {
             addMessage(itemName ? `Trying on: <b>${itemName}</b>` : 'Trying this item on you...', true);
+            // Track tried-on items
+            if (itemName && !triedOnItems.includes(itemName)) {
+              triedOnItems.push(itemName);
+            }
             clothingPhoto = null; // don’t send both
             // Remember the dataset key for recommendations
             window.lastTriedOnDatasetKey = imageKey;

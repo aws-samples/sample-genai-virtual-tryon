@@ -42,6 +42,20 @@ def infer_color(filename_noext):
             c2 = "Grey" if c == "gray" else c.title()
             return c2
     return "Multi"
+
+def infer_gender(filename_noext):
+    name = filename_noext.lower().replace("_", " ").replace("-", " ")
+    print(f"  Debug: Checking gender for '{filename_noext}' -> '{name}'")
+    
+    if re.search(r"men|male|boy", name):
+        print(f"    -> Found Men keywords")
+        return "Men"
+    elif re.search(r"women|woman|female|girl|ladies", name):
+        print(f"    -> Found Women keywords")
+        return "Women"
+    
+    print(f"    -> No gender keywords found, defaulting to Unisex")
+    return "Unisex"
 def price_for(mc, at):
     # very small map; adjust as you like
     base = {
@@ -93,11 +107,12 @@ def main():
         fn, ext = os.path.splitext(fname)
         mc, sc, at = infer_article(fn)
         color = infer_color(fn)
+        gender = infer_gender(fn)
         price = price_for(mc, at)
         display = f"{color} {at}"
         rows.append({
             "id": i,
-            "gender": "Unisex",
+            "gender": gender,
             "masterCategory": mc,
             "subCategory": sc,
             "articleType": at,

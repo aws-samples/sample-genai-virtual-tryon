@@ -199,6 +199,7 @@ Resources:
             BucketName: !Ref DatasetBucket
         - S3ReadPolicy:
             BucketName: !Ref ProcessedBucket
+        - RekognitionDetectOnlyPolicy: {}
         - Statement:
             - Effect: Allow
               Action:
@@ -261,6 +262,28 @@ Resources:
               Resource: 
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-DataIngestionFunction*:*"
 
+  StylingTipsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: styling_tips.lambda_handler
+      Runtime: python3.9
+      Timeout: 60
+      MemorySize: 512
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: '*'
+            - Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: 
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-StylingTipsFunction*:*"
+
   WebFrontendFunction:
     Type: AWS::Serverless::Function
     DependsOn:
@@ -276,13 +299,16 @@ Resources:
         Variables:
           VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
           RECOMMEND_FUNCTION: !GetAtt RecommendFunction.Arn
+          STYLING_FUNCTION: !GetAtt StylingTipsFunction.Arn
           UPLOAD_BUCKET_NAME: !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
       Policies:
         - LambdaInvokePolicy:
             FunctionName: !Ref RecommendFunction
         - LambdaInvokePolicy:
-            FunctionName: !Ref VirtualTryOnFunction 
+            FunctionName: !Ref VirtualTryOnFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref StylingTipsFunction 
         - S3CrudPolicy:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
@@ -331,6 +357,12 @@ Resources:
           Properties:
             RestApiId: !Ref VirtualTryOnApi
             Path: /upload
+            Method: POST
+        StylingEndpoint:
+          Type: Api
+          Properties:
+            RestApiId: !Ref VirtualTryOnApi
+            Path: /styling
             Method: POST
 
   # API Gateway
