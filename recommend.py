@@ -56,8 +56,8 @@ def normalize_article_type(t: str) -> str:
     if not t:
         return ""
     x = t.strip().lower()
-    if x in ("tshirt", "t-shirts", "t-shirt", "tee", "tees"): return "Tshirts"
-    if x in ("shirt", "shirts"):                                return "Shirts"
+    if x in ("tshirt", "t-shirts", "t-shirt", "tee", "tees", "shirt", "shirts"): return "Tshirts"
+    #if x in ("shirt", "shirts"):                                return "Shirts"
     if x in ("jean", "jeans", "denim"):                         return "Jeans"
     if x in ("trouser", "trousers", "pants", "chinos", "chino"):return "Trousers"
     if x in ("hoodie", "hoodies"):                              return "Hoodies"
@@ -120,9 +120,9 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
         def _norm(t: str) -> str:
             if not t: return ""
             x = t.strip().lower()
-            if x in ("tshirt", "t-shirts", "t-shirt", "tee", "tees"): return "Tshirts"
+            if x in ("tshirt", "t-shirts", "t-shirt", "tee", "tees", "shirt", "shirts"): return "Tshirts"
             if x in ("top", "tops"):                                return "Top"
-            if x in ("shirt", "shirts"):                                return "Shirts"
+            #if x in ("shirt", "shirts"):                                return "Shirts"
             if x in ("jean", "jeans", "denim"):                          return "Jeans"
             if x in ("trouser", "trousers", "pants", "chinos", "chino"): return "Trousers"
             if x in ("hoodie", "hoodies"):                               return "Hoodies"
@@ -188,7 +188,7 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
             for cand, keyset in [
                 ("Jeans",    ["jean","denim"]),
                 ("Tshirts",  ["tshirt","t-shirt","tee"]),
-                ("Shirts",   ["shirt"]),
+                #("Shirts",   ["shirt"]),
                 ("Dresses",  ["dress"]),
                 ("Skirts",   ["skirt"]),
                 ("Trousers", ["trouser","pant","chino"]),

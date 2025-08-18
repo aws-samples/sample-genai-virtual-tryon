@@ -737,10 +737,6 @@ def get_html_content():
         async function tryThisItem(imageUrl, imageKey, itemName='') {
           try {
             addMessage(itemName ? `Trying on: <b>${itemName}</b>` : 'Trying this item on you...', true);
-            // Track tried-on items
-            if (itemName && !triedOnItems.includes(itemName)) {
-              triedOnItems.push(itemName);
-            }
             clothingPhoto = null; // don’t send both
             // Remember the dataset key for recommendations
             window.lastTriedOnDatasetKey = imageKey;

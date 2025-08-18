@@ -101,7 +101,7 @@ def detect_article_type(image_key, bucket):
         ('Jackets',   ['jacket','coat','blazer','trench coat','parka','anorak','outerwear']),
         ('Hoodies',   ['hoodie','hooded sweatshirt']),
         ('Sweaters',  ['sweater','jumper','cardigan','pullover','knitwear']),
-        ('Shirts',    ['shirt','dress shirt','button-down','collared shirt','blouse']),
+       # ('Shirts',    ['shirt','dress shirt','button-down','collared shirt','blouse']),
         ('Tshirts',   ['t-shirt','tee','jersey top','crew neck','graphic tee']),
         ('Jeans',     ['jeans','denim pants','denim']),
         ('Trousers',  ['trousers','pants','chinos','slacks','sweatpants','joggers','track pants']),

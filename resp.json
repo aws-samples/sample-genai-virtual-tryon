@@ -1,1 +1,1 @@
-{"statusCode": 200, "body": "{\"message\": \"Data ingestion completed! \\ud83c\\udf89\", \"indexed_items\": 32, \"failed_items\": 0, \"total_processed\": 32, \"success_rate\": \"100.0%\"}"}
+{"statusCode": 200, "body": "{\"message\": \"Data ingestion completed! \\ud83c\\udf89\", \"indexed_items\": 59, \"failed_items\": 1, \"total_processed\": 60, \"success_rate\": \"98.3%\"}"}
