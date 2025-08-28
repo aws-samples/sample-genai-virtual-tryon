@@ -10,12 +10,17 @@ from PIL import Image
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
+# Add CloudWatch handler if not already present
+if not logger.handlers:
+    cloudwatch_handler = logging.StreamHandler()
+    cloudwatch_handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s'))
+    logger.addHandler(cloudwatch_handler)
+
 # Initialize AWS clients
 s3 = boto3.client('s3')
 lambda_client = boto3.client('lambda')
 
 # Configuration
-VIRTUAL_TRYON_FUNCTION = os.environ.get('VIRTUAL_TRYON_FUNCTION')
 RECOMMEND_FUNCTION = os.environ.get('RECOMMEND_FUNCTION')
 UPLOAD_BUCKET = os.environ.get('UPLOAD_BUCKET_NAME')
 PROCESSED_BUCKET = os.environ.get('PROCESSED_BUCKET_NAME')
@@ -27,27 +32,54 @@ def generate_presigned_url(bucket, key, expiration=3600):
                                              Params={'Bucket': bucket,
                                                      'Key': key},
                                              ExpiresIn=expiration)
+        logger.info(f"Generated presigned URL for {bucket}/{key}")
         return response
     except Exception as e:
-        print(f"Error generating presigned URL: {str(e)}")
+        logger.error(f"Error generating presigned URL: {str(e)}")
         return None
+
+def handle_virtual_tryon_simple(body):
+    """Simple virtual try-on handler"""
+    logger.info("=== HANDLING VIRTUAL TRY-ON REQUEST ===")
+    try:
+        if not os.environ.get('VIRTUAL_TRYON_FUNCTION'):
+            logger.error("VIRTUAL_TRYON_FUNCTION environment variable not set")
+            raise ValueError("Virtual try-on function not configured")
+            
+        logger.info(f"Invoking virtual try-on function: {os.environ.get('VIRTUAL_TRYON_FUNCTION')}")
+        
+        response = lambda_client.invoke(
+            FunctionName=os.environ.get('VIRTUAL_TRYON_FUNCTION'),
+            Payload=json.dumps({'body': json.dumps(body)})
+        )
+        result = json.loads(response['Payload'].read())
+        logger.info(f"Virtual try-on response: {json.dumps(result)}")
+        
+        return {
+            'statusCode': result.get('statusCode', 200),
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': result.get('body', '{}')
+        }
+    except Exception as e:
+        logger.error(f"Error in virtual try-on: {str(e)}", exc_info=True)
+        return {
+            'statusCode': 500,
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': json.dumps({'error': str(e)})
+        }
 
 def lambda_handler(event, context):
     """Lambda handler for the chatbot interface"""
-    print("=== LAMBDA FUNCTION STARTED ===")
     logger.info("=== LAMBDA FUNCTION STARTED ===")
+    logger.info(f"Event received: {json.dumps(event)}")
+    
     try:
-        logger.info(f"Event received: {json.dumps(event)}")
-        print(f"Event received: {json.dumps(event)}")
-        
         # Get HTTP method
         http_method = event.get('httpMethod', '')
         logger.info(f"HTTP method: {http_method}")
-        print(f"HTTP method: {http_method}")
     
         # Handle OPTIONS request (CORS preflight)
         if http_method == 'OPTIONS':
-            print(f"OPTIONS request for path: {event.get('path', '')}")
             logger.info(f"OPTIONS request for path: {event.get('path', '')}")
             return {
                 'statusCode': 200,
@@ -74,13 +106,12 @@ def lambda_handler(event, context):
         # Handle POST request
         if http_method == 'POST':
             path = event.get('path', '')
-            print(f"POST request to path: '{path}'")
             logger.info(f"POST request to path: {path}")
             
             # Check if it's a simple test
             raw_body = event.get('body', '')
             if raw_body == 'test':
-                print("Handling simple test request")
+                logger.info("Handling simple test request")
                 return {
                     'statusCode': 200,
                     'headers': {'Access-Control-Allow-Origin': '*'},
@@ -90,46 +121,245 @@ def lambda_handler(event, context):
             # Parse request body to determine action
             try:
                 body = json.loads(raw_body)
-                request_keys = list(body.keys())
-                print(f"Request body keys: {request_keys}")
+                logger.info(f"Request body: {json.dumps(body)}")
                 
                 if path.endswith('/recommend'):
-                    print("Routing to recommendations")
+                    logger.info("Routing to recommendations handler")
                     return handle_recommendations(event)
+                elif path.endswith('/styling'):
+                    logger.info("Routing to styling handler")
+                    return handle_styling(event)
                 elif 'test' in body and body.get('test') == 'upload':
-                    print("Handling test upload request")
+                    logger.info("Handling test upload request")
                     return {
                         'statusCode': 200,
                         'headers': {'Access-Control-Allow-Origin': '*'},
                         'body': json.dumps({'message': 'Test upload successful'})
                     }
                 elif 'image' in body and 'image_type' in body:
-                    print("Routing to upload handler based on body content")
+                    logger.info("Routing to image upload handler")
                     return handle_image_upload(event)
+                elif 'person_image' in body and ('clothing_image' in body or 'clothing_dataset_key' in body):
+                    logger.info("Routing to virtual try-on handler (image or dataset key)")
+                    return handle_virtual_tryon_simple(body)
                 else:
-                    print(f"Routing to virtual try-on for path: {path}")
-                    return handle_virtual_tryon(event)
-            except:
-                print(f"Routing to virtual try-on (JSON parse failed)")
-                return handle_virtual_tryon(event)
+                    logger.warning("Unknown request type")
+                    return {
+                        'statusCode': 400,
+                        'headers': {'Access-Control-Allow-Origin': '*'},
+                        'body': json.dumps({'error': 'Unknown request type'})
+                    }
+            except json.JSONDecodeError as e:
+                logger.error(f"JSON parse error: {str(e)}")
+                return {
+                    'statusCode': 400,
+                    'headers': {'Access-Control-Allow-Origin': '*'},
+                    'body': json.dumps({'error': 'Invalid JSON format'})
+                }
     
         return {
             'statusCode': 405,
             'headers': {'Access-Control-Allow-Origin': '*'},
             'body': json.dumps({'error': 'Method not allowed'})
         }
+        
     except Exception as e:
-        logger.error(f"Unexpected error in lambda_handler: {str(e)}")
+        logger.error(f"Unexpected error in lambda_handler: {str(e)}", exc_info=True)
         return {
             'statusCode': 500,
             'headers': {'Access-Control-Allow-Origin': '*'},
             'body': json.dumps({'error': f'Internal server error: {str(e)}'})
         }
 
+def handle_styling(event):
+    """Handle styling tip requests"""
+    logger.info("=== HANDLING STYLING REQUEST ===")
+    try:
+        styling_function = os.environ.get('STYLING_FUNCTION')
+        if not styling_function:
+            return {
+                'statusCode': 500,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Styling function not configured'})
+            }
+        
+        response = lambda_client.invoke(
+            FunctionName=styling_function,
+            Payload=json.dumps(event)
+        )
+        
+        result = json.loads(response['Payload'].read())
+        return {
+            'statusCode': result.get('statusCode', 200),
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': result.get('body', '{}')
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in handle_styling: {str(e)}")
+        return {
+            'statusCode': 500,
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': json.dumps({'error': str(e)})
+        }
+
+def handle_recommendations(event):
+    """Handle recommendation requests"""
+    logger.info("=== HANDLING RECOMMENDATION REQUEST ===")
+    try:
+        if not RECOMMEND_FUNCTION:
+            logger.error("RECOMMEND_FUNCTION environment variable not set")
+            raise ValueError("Recommendation function not configured")
+
+        body = json.loads(event.get('body', '{}'))
+        logger.info(f"Recommendation request body: {json.dumps(body)}")
+
+        logger.info(f"Invoking recommendation function: {RECOMMEND_FUNCTION}")
+        # Invoke synchronously so we can read the error if any
+        resp = lambda_client.invoke(
+            FunctionName=RECOMMEND_FUNCTION,
+            InvocationType='RequestResponse',
+            Payload=json.dumps({'body': json.dumps(body)})
+        )
+
+        # Surface Lambda-level errors (e.g., unhandled exceptions)
+        if 'FunctionError' in resp:
+            raw = resp['Payload'].read().decode('utf-8', errors='ignore')
+            logger.error(f"RecommendFunction FunctionError: {resp['FunctionError']} payload={raw}")
+            return {
+                'statusCode': 502,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'RecommendFunction failed', 'details': raw})
+            }
+
+        # Normal path: pass through its response
+        raw = resp['Payload'].read().decode('utf-8', errors='ignore')
+        logger.info(f"RecommendFunction raw response: {raw}")
+
+        try:
+            payload = json.loads(raw)
+        except Exception as e:
+            logger.error(f"Could not parse RecommendFunction response as JSON: {e}")
+            return {
+                'statusCode': 502,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Bad response from RecommendFunction', 'raw': raw})
+            }
+
+        return {
+            'statusCode': payload.get('statusCode', 500),
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': payload.get('body', '{}')
+        }
+
+    except Exception as e:
+        logger.error(f"Error in handle_recommendations: {str(e)}", exc_info=True)
+        return {
+            'statusCode': 500,
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': json.dumps({'error': str(e)})
+        }
+
+def handle_image_upload(event):
+    """Handle immediate image upload and storage"""
+    logger.info("=== PROCESSING IMAGE UPLOAD REQUEST ===")
+    try:
+        body = json.loads(event.get('body', '{}'))
+        user_id = body.get('user_id')
+        image_data = body.get('image')
+        image_type = body.get('image_type', 'upload')
+        
+        logger.info(f"Upload request - User: {user_id}, Type: {image_type}")
+        
+        if not user_id or not image_data:
+            logger.error("Missing required parameters")
+            return {
+                'statusCode': 400,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Missing required parameters'})
+            }
+        
+        stored_url = store_uploaded_image(image_data, user_id, image_type)
+        
+        if stored_url:
+            logger.info(f"Image stored successfully: {stored_url}")
+            return {
+                'statusCode': 200,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({
+                    'message': 'Image uploaded successfully',
+                    'image_url': stored_url
+                })
+            }
+        else:
+            logger.error("Failed to store image")
+            return {
+                'statusCode': 500,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Failed to store image'})
+            }
+            
+    except Exception as e:
+        logger.error(f"Error in handle_image_upload: {str(e)}", exc_info=True)
+        return {
+            'statusCode': 500,
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': json.dumps({'error': str(e)})
+        }
+
+def store_uploaded_image(image_base64, user_id, image_type):
+    """Store uploaded image to S3"""
+    try:
+        logger.info(f"Storing image - User: {user_id}, Type: {image_type}")
+        
+        if not image_base64 or not UPLOAD_BUCKET:
+            logger.error("Missing required parameters or configuration")
+            return None
+            
+        # Decode image
+        try:
+            image_data = base64.b64decode(image_base64)
+            logger.info(f"Decoded image size: {len(image_data)} bytes")
+        except Exception as decode_error:
+            logger.error(f"Base64 decode error: {str(decode_error)}")
+            return None
+        
+        # Validate image
+        try:
+            img = Image.open(io.BytesIO(image_data))
+            img.verify()
+            img = Image.open(io.BytesIO(image_data))
+            format_type = img.format.lower() if img.format != 'JPEG' else 'jpeg'
+        except Exception as img_error:
+            logger.error(f"Image validation error: {str(img_error)}")
+            format_type = 'jpeg'
+        
+        # Save to S3
+        key = f"{user_id}/{image_type}.{format_type}"
+        logger.info(f"Saving to S3: {UPLOAD_BUCKET}/{key}")
+        
+        try:
+            s3.put_object(
+                Bucket=UPLOAD_BUCKET,
+                Key=key,
+                Body=image_data,
+                ContentType=f"image/{format_type}"
+            )
+            logger.info(f"Successfully stored image: {key}")
+            return f"s3://{UPLOAD_BUCKET}/{key}"
+        except Exception as s3_error:
+            logger.error(f"S3 upload error: {str(s3_error)}")
+            return None
+        
+    except Exception as e:
+        logger.error(f"Error in store_uploaded_image: {str(e)}", exc_info=True)
+        return None
+
 def get_html_content():
     try:
         logger.info("Generating HTML content")
-        return '''<!DOCTYPE html>
+        return r'''<!DOCTYPE html>
+
 <html>
 <head>
     <title>Virtual Try-On Chatbot</title>
@@ -205,8 +435,17 @@ def get_html_content():
             transform: translateY(-5px); box-shadow: 0 5px 20px rgba(0,0,0,0.1);
             border-color: #667eea;
         }
-        .recommendation-item img { 
-            width: 100%; height: 120px; object-fit: cover; border-radius: 10px;
+        .item-name { font-size: 13px; margin: 6px 0 0; font-weight: 600; }
+        .recommendation-item img {
+            width: 100%;
+            height: 180px;              
+            object-fit: contain;        
+            border-radius: 10px;
+            image-rendering: -webkit-optimize-contrast; 
+            image-rendering: crisp-edges;               
+        }
+        .recommendation-item:hover img {
+            filter: contrast(105%) saturate(110%);
         }
         .typing { color: #6c757d; font-style: italic; animation: pulse 1.5s infinite; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
@@ -243,491 +482,284 @@ def get_html_content():
         </div>
         <div class="chat-input">
             <input type="text" id="messageInput" placeholder="Type clothing type (shirt, dress, jacket, pants) after uploading..." onkeypress="handleKeyPress(event)">
-            <input type="file" id="fileInput" accept="image/png,image/jpeg,image/jpg,image/gif,image/bmp,image/webp" style="display: none;" onchange="handleFileUpload(event)">
+            <input type="file" id="fileInput"
+                   accept="image/png,image/jpeg,image/jpg,image/gif,image/bmp,image/webp"
+                   style="display: none;"
+                   onchange="window.handleFileUpload(event)">
             <button onclick="document.getElementById('fileInput').click()">Upload</button>
             <button onclick="sendMessage()">Send</button>
         </div>
     </div>
 
     <script>
-        let userPhoto = null;
-        let clothingPhoto = null;
-        let conversationState = 'initial';
-        let lastClothingType = null;
-
-        function addMessage(content, isUser = false) {
-            const messagesDiv = document.getElementById('chatMessages');
-            const messageDiv = document.createElement('div');
-            messageDiv.className = 'message';
-            messageDiv.innerHTML = `<div class="${isUser ? 'user-message' : 'bot-message'}">${content}</div>`;
-            messagesDiv.appendChild(messageDiv);
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-        }
-
-        function showTyping() {
-            addMessage('<span class="typing">Processing...</span>');
-        }
-
-        function removeTyping() {
-            const messages = document.querySelectorAll('.typing');
-            messages.forEach(msg => msg.parentElement.parentElement.remove());
-        }
-
-        function handleKeyPress(event) {
-            if (event.key === 'Enter') {
-                sendMessage();
-            }
-        }
-
-        function handleFileUpload(event) {
-            const file = event.target.files[0];
-            if (file) {
-                if (!file.type.startsWith('image/')) {
-                    addMessage('Please upload an image file (PNG, JPEG, etc.)');
-                    return;
-                }
-                
-                if (file.size > 1 * 1024 * 1024) {
-                    addMessage('Please upload an image smaller than 1MB.');
-                    return;
-                }
-                
-                const reader = new FileReader();
-                reader.onload = async function(e) {
-                    const base64Data = e.target.result.split(',')[1];
-                    
-                    // Store image immediately
-                    const userId = 'chat_user_' + Date.now();
-                    let imageType, message;
-                    
-                    if (!userPhoto) {
-                        imageType = 'person';
-                        message = 'Your photo uploaded and stored successfully!';
-                        userPhoto = base64Data;
-                    } else {
-                        imageType = 'clothing';
-                        message = 'Clothing item uploaded and stored successfully!';
-                        clothingPhoto = base64Data;
-                    }
-                    
-                    try {
-                        console.log('Starting upload process...');
-                        console.log('Uploading image:', { userId, imageType, dataLength: base64Data.length });
-                        
-                        console.log('Making fetch request to /upload');
-                        // Check current URL and make absolute request
-                        const currentUrl = window.location.origin + window.location.pathname;
-                        console.log('Current URL:', currentUrl);
-                        
-                        // Test with minimal POST first
-                        const testResponse = await fetch(currentUrl, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'text/plain' },
-                            body: 'test'
-                        });
-                        
-                        console.log('Test response status:', testResponse.status);
-                        console.log('Test response headers:', testResponse.headers);
-                        
-                        if (!testResponse.ok) {
-                            const errorText = await testResponse.text();
-                            console.log('Test response error:', errorText);
-                            throw new Error(`Test request failed: ${testResponse.status} - ${errorText}`);
-                        }
-                        
-                        const response = await fetch(currentUrl, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                user_id: userId,
-                                image: base64Data.substring(0, 1000), // Send only first 1000 chars for testing
-                                image_type: imageType
-                            })
-                        });
-                        console.log('Fetch request completed');
-                        
-                        console.log('Response status:', response.status);
-                        const result = await response.json();
-                        console.log('Response data:', result);
-                        
-                        if (response.ok) {
-                            addMessage(message, true);
-                            
-                            if (!userPhoto || imageType === 'person') {
-                                addMessage('Great! Now please upload the clothing item you want to try on.');
-                                conversationState = 'user_photo_uploaded';
-                            } else {
-                                addMessage('Perfect! Now please type what type of clothing this is:<br>• shirt<br>• dress<br>• jacket<br>• pants');
-                                conversationState = 'ready_for_tryon';
-                            }
-                        } else {
-                            const errorMsg = result.error || result.message || 'Unknown error occurred';
-                            addMessage('Error storing image: ' + errorMsg);
-                            console.error('Upload error:', result);
-                        }
-                    } catch (error) {
-                        console.error('Upload request failed:', error);
-                        console.error('Error details:', error.stack);
-                        addMessage('Error uploading image: ' + (error.message || 'Network error'));
-                    }
-                };
-                reader.readAsDataURL(file);
-            }
-            event.target.value = '';
-        }
-
-        async function sendMessage() {
-            const input = document.getElementById('messageInput');
-            const message = input.value.trim();
-            if (!message) return;
-
-            addMessage(message, true);
-            input.value = '';
-
-            if (conversationState === 'ready_for_tryon' && userPhoto && clothingPhoto) {
-                lastClothingType = message.toLowerCase();
-                await handleVirtualTryOn(lastClothingType);
-            } else if (!userPhoto) {
-                addMessage('Please upload your photo first by clicking the Upload button');
-            } else if (!clothingPhoto) {
-                addMessage('Please upload the clothing item you want to try on.');
+      let userPhoto = null;
+      let clothingPhoto = null;
+      let conversationState = 'initial';
+      let lastClothingType = null;
+      const sessionUserId = 'chat_user_' + Math.random().toString(36).slice(2) + Date.now();
+      function addMessage(content, isUser = false) {
+        const messagesDiv = document.getElementById('chatMessages');
+        const messageDiv = document.createElement('div');
+        messageDiv.className = 'message';
+        messageDiv.innerHTML = `<div class="${isUser ? 'user-message' : 'bot-message'}">${content}</div>`;
+        messagesDiv.appendChild(messageDiv);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+      }
+      function showTyping() { addMessage('<span class="typing">Processing...</span>'); }
+      function removeTyping() {
+        document.querySelectorAll('.typing').forEach(msg => msg.parentElement.parentElement.remove());
+      }
+      function handleKeyPress(e) { if (e.key === 'Enter') sendMessage(); }
+      async function handleFileUpload(event) {
+        const file = event.target.files[0];
+        if (!file) { event.target.value = ''; return; }
+        if (!file.type.startsWith('image/')) { addMessage('Please upload an image file.'); event.target.value=''; return; }
+        if (file.size > 6 * 1024 * 1024)      { addMessage('Please upload an image smaller than 6MB.'); event.target.value=''; return; }
+        const reader = new FileReader();
+        reader.onload = async (e) => {
+          try {
+            const dataUrl    = e.target.result;              // e.g. "data:image/png;base64,..."
+            const base64Data = dataUrl.split(',')[1];
+            let imageType, humanMsg;
+            if (!userPhoto) {
+              imageType = 'person';
+              humanMsg  = 'Your photo uploaded and stored successfully!';
+              userPhoto = base64Data;
             } else {
-                addMessage('Please specify the clothing type (shirt, dress, jacket, or pants).');
+              imageType    = 'clothing';
+              humanMsg     = 'Clothing item uploaded and stored successfully!';
+              clothingPhoto = base64Data;
+              window.lastTriedOnDatasetKey = '';
             }
-        }
-
-        async function handleVirtualTryOn(clothingType) {
-            showTyping();
-            try {
-                const response = await fetch('/', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        user_id: 'chat_user_' + Date.now(),
-                        clothing_type: clothingType,
-                        person_image: userPhoto,
-                        clothing_image: clothingPhoto
-                    })
-                });
-                const data = await response.json();
-                removeTyping();
-                if (data.processed_image_url) {
-                    const recommendBtn = '<button onclick="getRecommendations()" class="recommend-btn" style="margin-top: 10px; padding: 8px 16px; background-color: #2196F3; color: white; border: none; border-radius: 5px; cursor: pointer;">Get Similar Items</button>';
-                    addMessage(`Here's how the ${clothingType} looks on you!<br><img src="${data.processed_image_url}" class="result-image"><br>${recommendBtn}`);
-                    conversationState = 'tryon_complete';
-                } else {
-                    addMessage('Sorry, I couldn\\'t process the virtual try-on. Please try again.');
-                }
-            } catch (error) {
-                removeTyping();
-                addMessage('Sorry, there was an error. Please try again.');
+            // PREVIEW with correct MIME (use the whole dataUrl)
+            const imgEl = `<img src="${dataUrl}" style="max-width:200px;border-radius:10px;margin:10px 0;">`;
+            // Show preview immediately ONLY for clothing (person preview will be shown after upload succeeds)
+            if (imageType !== 'person') {
+            addMessage(`Perfect! Here's your clothing item:<br>${imgEl}<br>Processing your virtual try-on...`);
             }
-        }
+            // Upload to backend
+            const apiBase   = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+            const uploadUrl = `${apiBase}/upload`;
+            console.log('Uploading to:', uploadUrl, 'type:', imageType, 'user:', sessionUserId);
+            const resp = await fetch(uploadUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                user_id: sessionUserId,
+                image: base64Data,
+                image_type: imageType
+              })
+            });
+            let resultText = '';
+            try { resultText = await resp.text(); } catch {}
+            console.log('Upload status:', resp.status, 'body:', resultText);
+            let result = {};
+            try { result = JSON.parse(resultText || '{}'); } catch {}
+            if (!resp.ok) {
+              addMessage('Upload warning: ' + (result.error || result.message || `HTTP ${resp.status}`));
+            } else {
+              if (imageType === 'person') {
+                // Only the person upload gets the success toast + preview prompt
+                addMessage(humanMsg, true);
+                addMessage(`Great! Here's your photo:<br>${imgEl}<br>Now please upload the clothing item you want to try on.`);
+                conversationState = 'user_photo_uploaded';
+              }
+                // For clothing uploads, we already showed the preview + "Processing..." above,
+                // so we intentionally do NOT show the "Clothing item uploaded..." toast here.
+            }
+            // Auto-trigger try-on after clothing upload
+            if (imageType !== 'person') {
+              await handleVirtualTryOn();
+            }
+            } catch (err) {
+              console.error('Upload failed:', err);
+              addMessage('Upload error: ' + (err.message || 'Network error'));
+            } finally {
+              event.target.value = ''; // allow reselecting same file
+            }
+          };
+        reader.onerror = (e) => {
+          console.error('FileReader error:', e);
+          addMessage('Could not read the selected file.');
+          event.target.value = '';
+        };
+        reader.readAsDataURL(file);
+      }
 
+
+      const COLOR_WORDS = ['black','blue','navy','white','red','green','pink','grey','gray','brown','maroon','yellow','purple','beige','cream','orange'];
+      function parseFilters(text) {
+        const t = (text || '').toLowerCase();
+        let color = COLOR_WORDS.find(c => new RegExp(`\\b${c}\\b`, 'i').test(t));
+        if (color) color = (color === 'gray') ? 'Grey' : color.charAt(0).toUpperCase() + color.slice(1);
+        let max_price, min_price;
+        const mUnder = t.match(/under\s*\$?(\d+)/i); if (mUnder) max_price = parseFloat(mUnder[1]);
+        const mOver  = t.match(/over\s*\$?(\d+)/i);  if (mOver)  min_price = parseFloat(mOver[1]);
+        const mBetween = t.match(/\$?(\d+)\s*-\s*\$?(\d+)/); if (mBetween) { min_price = +mBetween[1]; max_price = +mBetween[2]; }
+        const mType = t.match(/\b(jeans|dress|shirt|tshirt|t\-shirt|tee|trousers|pants|skirt|shorts|leggings|sweater|hoodie|jacket|top|blouse|sweatshirt|coat)\b/i);
+        const article_hint = mType ? mType[1] : '';
+        return { color, min_price, max_price, article_hint };
+        }
+        function isStylingQuery(message) {
+          const stylingWords = ['styling', 'style', 'tips', 'advice', 'color', 'match', 'coordinate', 'fashion', 'outfit', 'look'];
+          return stylingWords.some(word => message.toLowerCase().includes(word));
+        }
+        
+        async function getStylingAdvice(query) {
+          showTyping();
+          try {
+            const apiBase = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+            const response = await fetch(`${apiBase}/styling`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: query,
+                person_image: userPhoto,
+                user_gender: null
+              })
+            });
+            const data = await response.json();
+            removeTyping();
+            if (data.advice) {
+              addMessage(data.advice);
+            } else {
+              addMessage('Sorry, I couldn\'t provide styling advice right now.');
+            }
+          } catch (error) {
+            removeTyping();
+            addMessage('Sorry, there was an error getting styling advice.');
+          }
+        }
+        
+        async function sendMessage() {
+          const input = document.getElementById('messageInput');
+          const message = input.value.trim();
+          if (!message) return;
+          addMessage(message, true);
+          input.value = '';
+          
+          if (isStylingQuery(message)) {
+            await getStylingAdvice(message);
+          } else if ((conversationState === 'ready_for_tryon' || conversationState === 'tryon_complete') && userPhoto) {
+            lastClothingType = message.toLowerCase();
+            window.currentFilters = parseFilters(message);
+            await getRecommendations(window.currentFilters);
+          } else if (!userPhoto) {
+            addMessage('Please upload your photo first by clicking the Upload button');
+          } else if (!clothingPhoto) {
+            addMessage('Please upload the clothing item you want to try on.');
+          } else {
+            addMessage('Please specify the clothing type (shirt, dress, jacket, or pants).');
+          }
+        }
+        async function handleVirtualTryOn(clothingType, clothingDatasetKey) {
+          console.log('=== VIRTUAL TRY-ON STARTED ===');
+          console.log('userPhoto exists:', !!userPhoto);
+          console.log('clothingPhoto exists:', !!clothingPhoto);
+          showTyping();
+          try {
+            const currentUrl = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+            const requestBody = {
+              user_id: sessionUserId,
+              person_image: userPhoto
+            };
+            if (clothingDatasetKey) requestBody.clothing_dataset_key = clothingDatasetKey;
+            else requestBody.clothing_image = clothingPhoto;
+            const response = await fetch(currentUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(requestBody)
+            });
+            const data = await response.json().catch(() => ({}));
+            console.log('Try-on status:', response.status, data);
+            removeTyping();
+            if (data.processed_image_url) {
+              window.lastGarmentType = data.garment_type || '';
+              window.lastArticleTypeHint  = data.article_type_hint || ''; 
+              const recommendBtn = '<button onclick="getRecommendations()" class="recommend-btn" style="margin-top: 10px; padding: 8px 16px; border: none; border-radius: 5px; cursor: pointer;">Get Similar Items</button>';
+              addMessage(`Here's your virtual try-on result!<br><img src="${data.processed_image_url}" class="result-image"><br>${recommendBtn}`);
+              conversationState = 'tryon_complete';
+            } else {
+              addMessage('Sorry, I couldn\'t process the virtual try-on. Please try again.');
+            }
+          } catch (error) {
+            console.error('Virtual try-on error:', error);
+            removeTyping();
+            addMessage('Sorry, there was an error. Please try again.');
+          }
+        }
         async function getRecommendations() {
-            showTyping();
-            try {
-                const response = await fetch('/recommend', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        user_id: 'chat_user_' + Date.now(),
-                        person_image: userPhoto,
-                        clothing_type: lastClothingType
-                    })
-                });
-                const data = await response.json();
-                removeTyping();
-                if (data.recommendations && data.recommendations.length > 0) {
-                    let html = 'Here are similar items you might like:<div class="recommendations">';
-                    data.recommendations.forEach(item => {
-                        html += `<div class="recommendation-item"><img src="${item.url}" alt="Similar item"><p style="font-size: 12px; margin: 5px 0;">${item.type}</p></div>`;
-                    });
-                    html += '</div>Upload any of these items to try them on!';
-                    addMessage(html);
-                } else {
-                    addMessage('Sorry, I couldn\\'t find similar items. Try uploading another clothing item!');
-                }
-            } catch (error) {
-                removeTyping();
-                addMessage('Sorry, there was an error getting recommendations. Please try again.');
+          showTyping();
+          try {
+            const apiBase = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+            const response = await fetch(`${apiBase}/recommend`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                user_id: sessionUserId,
+                person_image: userPhoto,
+                clothing_image: clothingPhoto,          // may be null
+                clothing_dataset_key: window.lastTriedOnDatasetKey || '',  // NEW
+                clothing_type: lastClothingType || '',
+                garment_type: window.lastGarmentType || '',
+                article_type_hint: window.lastArticleTypeHint || '',
+                filters: window.currentFilters || {}
+              })
+            });
+            const data = await response.json().catch(() => ({}));
+            removeTyping();
+            if (data.recommendations && data.recommendations.length > 0) {
+              let html = 'Here are similar items you might like:<div class="recommendations">';
+              data.recommendations.forEach(item => {
+                const img  = item.image_url || '';
+                const key  = (item.image_key || '').replace(/'/g, "\\'");
+                const name = (item.name || '').replace(/'/g, "\\'");
+                html += `
+                  <div class="recommendation-item" onclick="tryThisItem('${img.replace(/'/g, "\\'")}', '${key}', '${name}')">
+                    <img src="${img}" alt="Similar item">
+                    <p class="item-name">${name}</p>
+                    <p style="font-size:12px;margin:5px 0;">${item.type || ''}</p>
+                    <p style="font-size:14px;margin:5px 0;font-weight:bold;color:#667eea;">$${item.price || '0'}</p>
+                    <button class="recommend-btn" style="margin-top:8px;padding:8px 12px;border-radius:8px;">Try this on</button>
+                  </div>`;
+              });
+              html += '</div>';
+              addMessage(html);
+              conversationState = 'ready_for_tryon';
+            } else {
+              addMessage('Sorry, I couldn\'t find similar items. Try uploading another clothing item!');
             }
+          } catch (error) {
+            removeTyping();
+            addMessage('Sorry, there was an error getting recommendations. Please try again.');
+          }
         }
-    </script>
+        async function tryThisItem(imageUrl, imageKey, itemName='') {
+          try {
+            addMessage(itemName ? `Trying on: <b>${itemName}</b>` : 'Trying this item on you...', true);
+            clothingPhoto = null; // don’t send both
+            // Remember the dataset key for recommendations
+            window.lastTriedOnDatasetKey = imageKey;
+            // Trigger virtual try-on using the dataset key (S3 key from your index)
+            await handleVirtualTryOn(undefined, imageKey);
+          } catch (e) {
+            console.error('tryThisItem error:', e);
+            addMessage('Sorry, could not load this item to try on.');
+          }
+        }
+        //Make functions available to inline HTML
+        window.handleFileUpload   = handleFileUpload;
+        window.sendMessage        = sendMessage;
+        window.getRecommendations = getRecommendations;
+        window.tryThisItem        = tryThisItem;
+      </script>
 </body>
 </html>'''
     except Exception as e:
         logger.error(f"Error generating HTML content: {str(e)}")
         return '<html><body><h1>Error loading page</h1></body></html>'
 
-def handle_image_upload(event):
-    """Handle immediate image upload and storage"""
-    print("=== UPLOAD FUNCTION CALLED ===")
-    logger.info("=== Processing image upload request ===")
-    try:
-        # Log the full event for debugging
-        logger.info(f"Event path: {event.get('path')}")
-        logger.info(f"Event method: {event.get('httpMethod')}")
-        print(f"Event path: {event.get('path')}")
-        print(f"Event method: {event.get('httpMethod')}")
-        
-        body_str = event.get('body', '{}')
-        logger.info(f"Raw body length: {len(body_str)}")
-        
-        try:
-            body = json.loads(body_str)
-            logger.info(f"Parsed body keys: {list(body.keys())}")
-        except json.JSONDecodeError as json_error:
-            logger.error(f"JSON decode error: {str(json_error)}")
-            return {
-                'statusCode': 400,
-                'headers': {'Access-Control-Allow-Origin': '*'},
-                'body': json.dumps({'error': 'Invalid JSON in request body'})
-            }
-        
-        user_id = body.get('user_id')
-        image_data = body.get('image')
-        image_type = body.get('image_type', 'upload')
-        
-        logger.info(f"Request params - user_id: {user_id}, image_type: {image_type}")
-        logger.info(f"Image data present: {bool(image_data)}, length: {len(image_data) if image_data else 0}")
-        
-        if not user_id:
-            logger.error("Missing user_id")
-            return {
-                'statusCode': 400,
-                'headers': {'Access-Control-Allow-Origin': '*'},
-                'body': json.dumps({'error': 'Missing user_id'})
-            }
-            
-        if not image_data:
-            logger.error("Missing image data")
-            return {
-                'statusCode': 400,
-                'headers': {'Access-Control-Allow-Origin': '*'},
-                'body': json.dumps({'error': 'Missing image data'})
-            }
-        
-        # Check payload size before processing
-        body_size = len(json.dumps(body))
-        logger.info(f"Request body size: {body_size} bytes")
-        
-        if body_size > 6 * 1024 * 1024:  # 6MB API Gateway limit
-            logger.error(f"Request too large: {body_size} bytes")
-            return {
-                'statusCode': 413,
-                'headers': {
-                    'Access-Control-Allow-Origin': '*',
-                    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-                    'Access-Control-Allow-Headers': 'Content-Type'
-                },
-                'body': json.dumps({'error': 'Request too large. Please use a smaller image.'})
-            }
-        
-        # Store the image
-        logger.info("Calling store_uploaded_image function")
-        stored_url = store_uploaded_image(image_data, user_id, image_type)
-        
-        if stored_url:
-            logger.info(f"Image stored successfully: {stored_url}")
-            return {
-                'statusCode': 200,
-                'headers': {
-                    'Access-Control-Allow-Origin': '*',
-                    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-                    'Access-Control-Allow-Headers': 'Content-Type'
-                },
-                'body': json.dumps({
-                    'message': 'Image uploaded successfully',
-                    'image_url': stored_url
-                })
-            }
-        else:
-            logger.error("store_uploaded_image returned None")
-            return {
-                'statusCode': 500,
-                'headers': {'Access-Control-Allow-Origin': '*'},
-                'body': json.dumps({'error': 'Failed to store image - check logs for details'})
-            }
-            
-    except Exception as e:
-        logger.error(f"Unexpected error in handle_image_upload: {str(e)}")
-        logger.error(f"Exception type: {type(e).__name__}")
-        import traceback
-        logger.error(f"Traceback: {traceback.format_exc()}")
-        return {
-            'statusCode': 500,
-            'headers': {'Access-Control-Allow-Origin': '*'},
-            'body': json.dumps({'error': f'Internal server error: {str(e)}'})
-        }
 
-def handle_recommendations(event):
-    """Handle recommendation requests"""
-    logger.info("Processing recommendation request")
-    try:
-        body = json.loads(event.get('body', '{}'))
 
-        
-        response = lambda_client.invoke(
-            FunctionName=RECOMMEND_FUNCTION,
-            InvocationType='RequestResponse',
-            Payload=json.dumps({'body': json.dumps(body)})
-        )
-        
-        payload = json.loads(response['Payload'].read().decode('utf-8'))
-        logger.info(f"Recommendation response status: {payload.get('statusCode')}")
-        return {
-            'statusCode': payload.get('statusCode', 500),
-            'headers': {'Access-Control-Allow-Origin': '*'},
-            'body': payload.get('body', '{}')
-        }
-    except Exception as e:
-        logger.error(f"Error in handle_recommendations: {str(e)}")
-        return {
-            'statusCode': 500,
-            'headers': {'Access-Control-Allow-Origin': '*'},
-            'body': json.dumps({'error': str(e)})
-        }
 
-def store_uploaded_image(image_base64, user_id, image_type):
-    """Store uploaded image to S3 immediately"""
-    try:
-        logger.info(f"Starting image storage - user: {user_id}, type: {image_type}")
-        
-        if not image_base64:
-            logger.error("No image data provided")
-            return None
-            
-        if not UPLOAD_BUCKET:
-            logger.error("UPLOAD_BUCKET environment variable not set")
-            return None
-            
-        logger.info(f"Image data length: {len(image_base64)} characters")
-        
-        # Check if base64 data is too large for API Gateway (6MB limit)
-        if len(image_base64) > 6 * 1024 * 1024:
-            logger.error(f"Image data too large: {len(image_base64)} characters")
-            return None
-        
-        # Decode image
-        try:
-            image_data = base64.b64decode(image_base64)
-            logger.info(f"Decoded image data: {len(image_data)} bytes")
-        except Exception as decode_error:
-            logger.error(f"Base64 decode error: {str(decode_error)}")
-            return None
-        
-        # Validate image format with error handling for truncated files
-        try:
-            from PIL import Image, ImageFile
-            # Allow loading of truncated images
-            ImageFile.LOAD_TRUNCATED_IMAGES = True
-            
-            img = Image.open(io.BytesIO(image_data))
-            # Verify the image can be loaded
-            img.verify()
-            
-            # Reopen for format check since verify() closes the image
-            img = Image.open(io.BytesIO(image_data))
-            supported_formats = ['PNG', 'JPEG', 'JPG', 'GIF', 'BMP', 'WEBP']
-            if img.format not in supported_formats:
-                logger.error(f"Unsupported format: {img.format}. Supported: {supported_formats}")
-                return None
-            format_type = img.format.lower() if img.format != 'JPEG' else 'jpeg'
-            logger.info(f"Image format detected: {img.format}, using: {format_type}")
-        except Exception as img_error:
-            logger.error(f"Image validation error: {str(img_error)}")
-            # Try to save anyway if it's just a validation issue
-            logger.info("Attempting to save image despite validation error")
-            format_type = 'jpeg'  # Default format
-        
-        # Save to S3
-        bucket = UPLOAD_BUCKET
-        if not bucket:
-            print("ERROR: UPLOAD_BUCKET_NAME environment variable not set")
-            logger.error("UPLOAD_BUCKET_NAME environment variable not found")
-            return None
-        
-        print(f"Using bucket: {bucket}")
-        logger.info(f"Using upload bucket: {bucket}")
-            
-        key = f"{user_id}/{image_type}.{format_type}"
-        
-        logger.info(f"Attempting S3 upload - Bucket: {bucket}, Key: {key}")
-        
-        try:
-            print(f"Attempting S3 put_object - Bucket: {bucket}, Key: {key}")
-            logger.info(f"S3 put_object params - Bucket: {bucket}, Key: {key}, ContentType: image/{format_type}")
-            
-            s3.put_object(
-                Bucket=bucket,
-                Key=key,
-                Body=image_data,
-                ContentType=f"image/{format_type}"
-            )
-            print(f"S3 upload successful: {key}")
-            logger.info(f"Successfully stored {image_type} image: {key}")
-            return f"s3://{bucket}/{key}"
-        except Exception as s3_error:
-            print(f"S3 ERROR: {str(s3_error)}")
-            print(f"S3 ERROR TYPE: {type(s3_error).__name__}")
-            logger.error(f"S3 upload error: {str(s3_error)}")
-            logger.error(f"S3 error type: {type(s3_error).__name__}")
-            return None
-        
-    except Exception as e:
-        logger.error(f"Unexpected error in store_uploaded_image: {str(e)}")
-        return None
 
-def handle_virtual_tryon(event):
-    """Handle virtual try-on requests"""
-    logger.info("Processing virtual try-on request")
-    try:
-        body = json.loads(event.get('body', '{}'))
-
-        
-        # Store images immediately when received
-        user_id = body.get('user_id')
-        person_image = body.get('person_image')
-        clothing_image = body.get('clothing_image')
-        
-        if person_image:
-            person_url = store_uploaded_image(person_image, user_id, 'person')
-            logger.info(f"Person image stored: {person_url}")
-            
-        if clothing_image:
-            clothing_url = store_uploaded_image(clothing_image, user_id, 'clothing')
-            logger.info(f"Clothing image stored: {clothing_url}")
-        
-        response = lambda_client.invoke(
-            FunctionName=VIRTUAL_TRYON_FUNCTION,
-            InvocationType='RequestResponse',
-            Payload=json.dumps({'body': json.dumps(body)})
-        )
-        
-        payload = json.loads(response['Payload'].read().decode('utf-8'))
-        body_content = json.loads(payload.get('body', '{}'))
-        
-        # Generate presigned URLs for images
-        if payload.get('statusCode') == 200:
-            processed_s3_url = body_content.get('processed_image_url', '')
-            if processed_s3_url.startswith('s3://'):
-                parts = processed_s3_url.replace('s3://', '').split('/', 1)
-                bucket, key = parts[0], parts[1]
-                presigned_url = generate_presigned_url(bucket, key)
-                if presigned_url:
-                    body_content['processed_image_url'] = presigned_url
-        
-        logger.info(f"Virtual try-on response status: {payload.get('statusCode')}")
-        return {
-            'statusCode': payload.get('statusCode', 500),
-            'headers': {'Access-Control-Allow-Origin': '*'},
-            'body': json.dumps(body_content)
-        }
-    except Exception as e:
-        logger.error(f"Error in handle_virtual_tryon: {str(e)}")
-        return {
-            'statusCode': 500,
-            'headers': {'Access-Control-Allow-Origin': '*'},
-            'body': json.dumps({'error': str(e)})
-        }

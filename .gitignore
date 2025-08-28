@@ -1,0 +1,3 @@
+fashion-dataset-backup/
+.aws-sam/
+echo "sshnewkey*"

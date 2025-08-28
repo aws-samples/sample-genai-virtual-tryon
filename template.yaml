@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Virtual Try-On Beauty Application
+Description: Fashion Product Recommendations using Bedrock and OpenSearch Serverless
 
 Parameters:
   StageName:
@@ -9,7 +9,7 @@ Parameters:
     Description: API Gateway stage name
 
 Resources:
-  # S3 Buckets for storing images
+  # S3 Buckets
   UploadBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -43,23 +43,161 @@ Resources:
             AllowedOrigins: ['*']
             MaxAge: 3600
 
-  # Lambda function for virtual try-on processing
+  # OpenSearch Serverless Collection
+  SearchCollection:
+    Type: AWS::OpenSearchServerless::Collection
+    Properties:
+      Name: !Sub "fashion${AWS::StackName}"
+      Type: VECTORSEARCH
+      Description: Fashion product vector search collection
+    DependsOn:
+      - SearchEncryptionPolicy
+      - SearchNetworkPolicy
+
+  # Encryption Policy
+  SearchEncryptionPolicy:
+    Type: AWS::OpenSearchServerless::SecurityPolicy
+    Properties:
+      Name: !Sub "${AWS::StackName}-enc-policy"
+      Type: encryption
+      Policy: !Sub |
+        {
+          "Rules": [
+            {
+              "ResourceType": "collection",
+              "Resource": ["collection/fashion${AWS::StackName}"]
+            }
+          ],
+          "AWSOwnedKey": true
+        }
+
+  # Network Policy
+  SearchNetworkPolicy:
+    Type: AWS::OpenSearchServerless::SecurityPolicy
+    Properties:
+      Name: !Sub "${AWS::StackName}-net-policy"
+      Type: network
+      Policy: !Sub |
+        [
+          {
+            "Description": "Public access policy",
+            "Rules": [
+              {
+                "ResourceType": "collection",
+                "Resource": ["collection/fashion${AWS::StackName}"]
+              }
+            ],
+            "AllowFromPublic": true
+          }
+        ]
+
+  # Data Access Policy
+  SearchDataAccessPolicy:
+    Type: AWS::OpenSearchServerless::AccessPolicy
+    Properties:
+      Name: !Sub "${AWS::StackName}-data-policy"
+      Type: data
+      Policy: !Sub |
+        [
+          {
+            "Rules": [
+              {
+                "ResourceType": "collection",
+                "Resource": ["collection/fashion${AWS::StackName}"],
+                "Permission": [
+                  "aoss:CreateCollectionItems",
+                  "aoss:DeleteCollectionItems",
+                  "aoss:UpdateCollectionItems",
+                  "aoss:DescribeCollectionItems"
+                ]
+              },
+              {
+                "ResourceType": "index",
+                "Resource": ["index/fashion${AWS::StackName}/*"],
+                "Permission": [
+                  "aoss:CreateIndex",
+                  "aoss:DeleteIndex",
+                  "aoss:UpdateIndex",
+                  "aoss:DescribeIndex",
+                  "aoss:ReadDocument",
+                  "aoss:WriteDocument"
+                ]
+              }
+            ],
+            "Principal": [
+              "arn:aws:iam::${AWS::AccountId}:root"
+            ]
+          }
+        ]
+    DependsOn:
+      - RecommendFunction
+      - DataIngestionFunction
+      - SearchCollection
+        
+  # Lambda Functions
   VirtualTryOnFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ./
       Handler: virtual_tryon_lambda.lambda_handler
       Runtime: python3.9
-      Timeout: 30
+      Timeout: 180
       MemorySize: 1024
       Environment:
         Variables:
-          UPLOAD_BUCKET_NAME: !Ref UploadBucket
+          UPLOAD_BUCKET_NAME:    !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
+          DATASET_BUCKET_NAME:   !Ref DatasetBucket    # <-- NEW
+
       Policies:
         - S3CrudPolicy:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
+            BucketName: !Ref ProcessedBucket
+        - S3ReadPolicy:                 # <-- NEW (read dataset images)
+            BucketName: !Ref DatasetBucket
+        - RekognitionDetectOnlyPolicy: {}
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: '*'
+            - Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource:
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-VirtualTryOnFunction*:*"
+
+
+
+
+
+
+
+
+
+
+  RecommendFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: recommend.lambda_handler
+      Runtime: python3.9
+      Timeout: 180
+      MemorySize: 1024
+      Environment:
+        Variables:
+          DATASET_BUCKET_NAME: !Ref DatasetBucket
+          PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
+          OPENSEARCH_ENDPOINT: !GetAtt SearchCollection.CollectionEndpoint
+          INDEX_NAME: fashion-products
+
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref DatasetBucket
+        - S3ReadPolicy:
             BucketName: !Ref ProcessedBucket
         - RekognitionDetectOnlyPolicy: {}
         - Statement:
@@ -67,108 +205,167 @@ Resources:
               Action:
                 - bedrock:InvokeModel
               Resource: '*'
-      Events:
-        ApiEvent:
-          Type: Api
-          Properties:
-            Path: /virtual-tryon
-            Method: post
-            RestApiId: !Ref VirtualTryOnApi
+            - Effect: Allow
+              Action:
+                - aoss:APIAccessAll
+                - aoss:ReadDocument
+                - aoss:WriteDocument
+              Resource: !GetAtt SearchCollection.Arn
+            - Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: 
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-RecommendFunction*:*"
 
-  # Lambda function for recommendations
-  RecommendFunction:
+  DataIngestionFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ./
-      Handler: recommend.lambda_handler
+      Handler: data_ingestion.lambda_handler
       Runtime: python3.9
-      Timeout: 30
-      MemorySize: 1024
+      Timeout: 900
+      MemorySize: 3008
       Environment:
         Variables:
-          DATASET_BUCKET_NAME: !Ref DatasetBucket
-          PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
+          DATASET_BUCKET: !Ref DatasetBucket
+          OPENSEARCH_ENDPOINT: !GetAtt SearchCollection.CollectionEndpoint
+          INDEX_NAME: fashion-products
       Policies:
         - S3ReadPolicy:
             BucketName: !Ref DatasetBucket
-        - S3ReadPolicy:
-            BucketName: !Ref ProcessedBucket
         - Statement:
             - Effect: Allow
               Action:
                 - bedrock:InvokeModel
               Resource: '*'
+            - Effect: Allow
+              Action:
+                - aoss:APIAccessAll
+                - aoss:CreateCollectionItems
+                - aoss:DeleteCollectionItems
+                - aoss:UpdateCollectionItems
+                - aoss:DescribeCollectionItems
+                - aoss:CreateIndex
+                - aoss:DeleteIndex
+                - aoss:UpdateIndex
+                - aoss:DescribeIndex
+                - aoss:ReadDocument
+                - aoss:WriteDocument
+              Resource: !GetAtt SearchCollection.Arn
+            - Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: 
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-DataIngestionFunction*:*"
 
-  # Lambda function for web frontend
+  StylingTipsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: styling_tips.lambda_handler
+      Runtime: python3.9
+      Timeout: 60
+      MemorySize: 512
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: '*'
+            - Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: 
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-StylingTipsFunction*:*"
+
   WebFrontendFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - RecommendFunction
+      - VirtualTryOnFunction
     Properties:
       CodeUri: ./
       Handler: streamlit_lambda.lambda_handler
       Runtime: python3.9
-      Timeout: 30
+      Timeout: 180
       MemorySize: 512
-      Description: "Web frontend function - v2"
       Environment:
         Variables:
           VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
           RECOMMEND_FUNCTION: !GetAtt RecommendFunction.Arn
+          STYLING_FUNCTION: !GetAtt StylingTipsFunction.Arn
           UPLOAD_BUCKET_NAME: !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
       Policies:
         - LambdaInvokePolicy:
+            FunctionName: !Ref RecommendFunction
+        - LambdaInvokePolicy:
             FunctionName: !Ref VirtualTryOnFunction
         - LambdaInvokePolicy:
-            FunctionName: !Ref RecommendFunction
+            FunctionName: !Ref StylingTipsFunction 
         - S3CrudPolicy:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
             BucketName: !Ref ProcessedBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: 
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-WebFrontendFunction*:*"
+            - Effect: Allow
+              Action:
+                - aoss:APIAccessAll
+                - aoss:ReadDocument
+                - aoss:WriteDocument
+              Resource: !GetAtt SearchCollection.Arn
       Events:
-        GetEvent:
+        GetRoot:
           Type: Api
           Properties:
-            Path: /
-            Method: get
             RestApiId: !Ref VirtualTryOnApi
-        PostEvent:
-          Type: Api
-          Properties:
             Path: /
-            Method: post
-            RestApiId: !Ref VirtualTryOnApi
-        OptionsEvent:
+            Method: GET
+        PostRoot:
           Type: Api
           Properties:
+            RestApiId: !Ref VirtualTryOnApi
             Path: /
-            Method: options
-            RestApiId: !Ref VirtualTryOnApi
-        RecommendEvent:
+            Method: POST
+        OptionsRoot:
           Type: Api
           Properties:
+            RestApiId: !Ref VirtualTryOnApi
+            Path: /
+            Method: OPTIONS
+        RecommendEndpoint:
+          Type: Api
+          Properties:
+            RestApiId: !Ref VirtualTryOnApi
             Path: /recommend
-            Method: post
-            RestApiId: !Ref VirtualTryOnApi
-        UploadEvent:
+            Method: POST
+        UploadEndpoint:
           Type: Api
           Properties:
+            RestApiId: !Ref VirtualTryOnApi
             Path: /upload
-            Method: post
-            RestApiId: !Ref VirtualTryOnApi
-        UploadOptionsEvent:
+            Method: POST
+        StylingEndpoint:
           Type: Api
           Properties:
-            Path: /upload
-            Method: options
             RestApiId: !Ref VirtualTryOnApi
-        CatchAllEvent:
-          Type: Api
-          Properties:
-            Path: /{proxy+}
-            Method: any
-            RestApiId: !Ref VirtualTryOnApi
+            Path: /styling
+            Method: POST
 
-  # API Gateway for the application
+  # API Gateway
   VirtualTryOnApi:
     Type: AWS::Serverless::Api
     Properties:
@@ -179,6 +376,9 @@ Resources:
         AllowMethods: "'GET,POST,OPTIONS'"
         AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
         AllowOrigin: "'*'"
+      Auth:
+        DefaultAuthorizer: NONE
+        ApiKeyRequired: false
 
 Outputs:
   ApiEndpoint:
@@ -200,3 +400,11 @@ Outputs:
   DatasetBucketName:
     Description: S3 bucket for clothing dataset
     Value: !Ref DatasetBucket
+
+  OpenSearchEndpoint:
+    Description: OpenSearch Serverless collection endpoint
+    Value: !GetAtt SearchCollection.CollectionEndpoint
+
+  DataIngestionFunctionName:
+    Description: Data ingestion function name
+    Value: !Ref DataIngestionFunction

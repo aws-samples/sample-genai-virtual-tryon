@@ -31,8 +31,14 @@ cd genai_thoughtleadeship
 ```bash
 pip install -r requirements.txt
 ```
+### 3. Replace stack_name and s3_prefix
+```bash
 
-### 3. Deploy the Application
+# In samconfig.toml, replace the "stack_name" and "s3_prefix" with your stack name and s3 prefix before deploying. 
+
+```
+
+### 4. Deploy the Application
 ```bash
 # Build the application
 sam build
@@ -44,7 +50,27 @@ sam deploy --guided
 sam deploy
 ```
 
-### 4. Access the Application
+### 5. Upload Dataset
+```bash
+
+# Run the command to upload images to s3 bucket. The command also uploads the csv and json files.
+                            
+python mini_dataset_uploader.py     
+
+```
+
+### 6. Updating the dataset
+```bash
+
+# Run this command whenever you add/rename images or edit the csv so recommendations reflect the latest data. This will rebuild the index from what's in s3. Make sure to upload your new dataset to s3 before running this command. Replace "< YourDataIngestionFunctionName >" with the actual name of your Data Ingestion Function. 
+                            
+aws lambda invoke \            
+  --function-name < YourDataIngestionFunctionName > \
+  --payload '{}' \
+  resp.json && cat resp.json
+```
+
+### 7. Access the Application
 After deployment, SAM will output the web application URL:
 ```
 WebAppUrl: https://{api-id}.execute-api.{region}.amazonaws.com/dev/
