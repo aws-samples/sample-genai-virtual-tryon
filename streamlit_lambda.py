@@ -129,6 +129,9 @@ def lambda_handler(event, context):
                 elif path.endswith('/styling'):
                     logger.info("Routing to styling handler")
                     return handle_styling(event)
+                elif path.endswith('/text-search'):
+                    logger.info("Routing to text search handler")
+                    return handle_text_search(event)
                 elif 'test' in body and body.get('test') == 'upload':
                     logger.info("Handling test upload request")
                     return {
@@ -197,6 +200,38 @@ def handle_styling(event):
         
     except Exception as e:
         logger.error(f"Error in handle_styling: {str(e)}")
+        return {
+            'statusCode': 500,
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': json.dumps({'error': str(e)})
+        }
+
+def handle_text_search(event):
+    """Handle text-based search requests"""
+    logger.info("=== HANDLING TEXT SEARCH REQUEST ===")
+    try:
+        text_search_function = os.environ.get('TEXT_SEARCH_FUNCTION')
+        if not text_search_function:
+            return {
+                'statusCode': 500,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Text search function not configured'})
+            }
+        
+        response = lambda_client.invoke(
+            FunctionName=text_search_function,
+            Payload=json.dumps(event)
+        )
+        
+        result = json.loads(response['Payload'].read())
+        return {
+            'statusCode': result.get('statusCode', 200),
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': result.get('body', '{}')
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in handle_text_search: {str(e)}")
         return {
             'statusCode': 500,
             'headers': {'Access-Control-Allow-Origin': '*'},
@@ -605,6 +640,52 @@ def get_html_content():
           return stylingWords.some(word => message.toLowerCase().includes(word));
         }
         
+        function isTextSearchQuery(message) {
+          const searchWords = ['find', 'search', 'show', 'cheap', 'expensive', 'affordable', 'premium'];
+          const clothingWords = ['jacket', 'dress', 'shirt', 'jeans', 'pants', 'hoodie', 'sweater'];
+          const colorWords = ['black', 'blue', 'red', 'white', 'green', 'pink', 'grey', 'brown'];
+          
+          return searchWords.some(word => message.toLowerCase().includes(word)) ||
+                 (clothingWords.some(word => message.toLowerCase().includes(word)) && 
+                  (colorWords.some(word => message.toLowerCase().includes(word)) || 
+                   ['cheap', 'expensive'].some(word => message.toLowerCase().includes(word))));
+        }
+        
+        async function handleTextSearch(query) {
+          showTyping();
+          try {
+            const apiBase = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+            const response = await fetch(`${apiBase}/text-search`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query: query })
+            });
+            
+            const data = await response.json();
+            removeTyping();
+            
+            if (data.search_results && data.search_results.length > 0) {
+              let resultsHtml = `${data.agent_response || data.message}<br><div class="recommendations">`;
+              data.search_results.forEach(item => {
+                resultsHtml += `
+                  <div class="recommendation-item">
+                    <img src="${item.image_url}" alt="${item.name}">
+                    <div class="item-name">${item.name}</div>
+                    <div style="font-size:11px;color:#666;">${item.type} - ${item.color}</div>
+                    <div style="font-size:12px;font-weight:bold;color:#333;">$${item.price}</div>
+                  </div>`;
+              });
+              resultsHtml += '</div>';
+              addMessage(resultsHtml);
+            } else {
+              addMessage(data.agent_response || data.message || 'No items found matching your search.');
+            }
+          } catch (error) {
+            removeTyping();
+            addMessage('Sorry, there was an error searching for items.');
+          }
+        }
+        
         async function getStylingAdvice(query) {
           showTyping();
           try {
@@ -640,6 +721,8 @@ def get_html_content():
           
           if (isStylingQuery(message)) {
             await getStylingAdvice(message);
+          } else if (isTextSearchQuery(message)) {
+            await handleTextSearch(message);
           } else if ((conversationState === 'ready_for_tryon' || conversationState === 'tryon_complete') && userPhoto) {
             lastClothingType = message.toLowerCase();
             window.currentFilters = parseFilters(message);
@@ -737,10 +820,6 @@ def get_html_content():
         async function tryThisItem(imageUrl, imageKey, itemName='') {
           try {
             addMessage(itemName ? `Trying on: <b>${itemName}</b>` : 'Trying this item on you...', true);
-            // Track tried-on items
-            if (itemName && !triedOnItems.includes(itemName)) {
-              triedOnItems.push(itemName);
-            }
             clothingPhoto = null; // don’t send both
             // Remember the dataset key for recommendations
             window.lastTriedOnDatasetKey = imageKey;
