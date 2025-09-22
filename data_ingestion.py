@@ -127,14 +127,7 @@ def lambda_handler(event, context):
                 'statusCode': 500,
                 'body': json.dumps(f'Error scanning images: {str(e)}')
             }
-
-
-
-
-
-
-
-        
+  
         # Initialize OpenSearch
         opensearch_client = get_opensearch_client(opensearch_endpoint)
         setup_opensearch_index(opensearch_client, INDEX_NAME)
