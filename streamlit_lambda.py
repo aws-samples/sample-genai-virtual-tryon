@@ -668,12 +668,18 @@ def get_html_content():
             if (data.search_results && data.search_results.length > 0) {
               let resultsHtml = `${data.agent_response || data.message}<br><div class="recommendations">`;
               data.search_results.forEach(item => {
+                const canTryOn = item.virtual_tryon && item.virtual_tryon.enabled;
+                const tryOnButton = canTryOn && userPhoto ? 
+                  `<button class="recommend-btn" onclick="tryThisItem('${item.image_url}', '${item.virtual_tryon.dataset_key}', '${item.name}')" style="margin-top:8px;padding:6px 10px;font-size:11px;">Try this on</button>` : 
+                  (canTryOn ? '<div style="font-size:10px;color:#999;margin-top:5px;">Upload photo to try on</div>' : '');
+                
                 resultsHtml += `
                   <div class="recommendation-item">
                     <img src="${item.image_url}" alt="${item.name}">
                     <div class="item-name">${item.name}</div>
                     <div style="font-size:11px;color:#666;">${item.type} - ${item.color}</div>
                     <div style="font-size:12px;font-weight:bold;color:#333;">$${item.price}</div>
+                    ${tryOnButton}
                   </div>`;
               });
               resultsHtml += '</div>';

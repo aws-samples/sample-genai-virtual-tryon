@@ -19,7 +19,7 @@ def normalize_article(s: str) -> str:
     if k in ("jean", "jeans", "denim"): return "Jeans"
     if k in ("trouser", "trousers", "pants", "chino", "chinos"): return "Trousers"
     if k in ("skirt", "skirts"): return "Skirts"
-    if k in ("dress", "dresses"): return "Dress"
+    if k in ("dress", "dresses"): return "Dresses"
     if k in ("sweater", "jumpers", "jumper", "knit", "pullover"): return "Sweaters"
     if k in ("jacket", "jackets"): return "Jackets"
     return k.capitalize() if k else "Clothing"

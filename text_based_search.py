@@ -81,9 +81,10 @@ class GoalOrientedFashionAgent:
         query_lower = query.lower()
         params = {'confidence': 0.0, 'goal': self.identify_goal(query)}
         
-        # Clothing type mapping
+        # Clothing type mapping - match what's in your index
         clothing_map = {
-            'dress': 'Dresses', 'shirt': 'Tshirts', 'tshirt': 'Tshirts', 't-shirt': 'Tshirts',
+            'dress': 'Dress', 'dresses': 'Dress', 'Dress': 'Dress',
+            'shirt': 'Tshirts', 'tshirt': 'Tshirts', 't-shirt': 'Tshirts',
             'jeans': 'Jeans', 'jacket': 'Jackets', 'hoodie': 'Hoodies',
             'top': 'Tops', 'pants': 'Trousers', 'trousers': 'Trousers'
         }
@@ -403,13 +404,20 @@ def lambda_handler(event, context):
                 image_key = source.get('image_url')
                 image_url = generate_presigned_url(DATASET_BUCKET, image_key) if image_key else None
                 
+                # Add virtual try-on capability
+                virtual_tryon_enabled = bool(image_key)
+                
                 results.append({
                     'id': product_id,
                     'name': product_name,
                     'type': source.get('article_type'),
                     'color': source.get('color'),
                     'price': source.get('price', 0),
-                    'image_url': image_url
+                    'image_url': image_url,
+                    'virtual_tryon': {
+                        'enabled': virtual_tryon_enabled,
+                        'dataset_key': image_key if virtual_tryon_enabled else None
+                    }
                 })
                 
             logger.info(f"DEBUG: Final results count: {len(results)} (from {len(hits)} hits)")
