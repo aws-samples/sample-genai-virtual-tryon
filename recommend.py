@@ -63,7 +63,7 @@ def normalize_article_type(t: str) -> str:
     if x in ("hoodie", "hoodies"):                              return "Hoodies"
     if x in ("jacket", "jackets", "coat", "coats"):             return "Jackets"
     if x in ("sweater", "sweaters", "jumper", "jumpers"):       return "Sweaters"
-    if x in ("dress", "dresses"):                               return "Dresses"
+    if x in ("dress", "dresses"):                               return "Dress"
     if x in ("skirt", "skirts"):                                 return "Skirts"
     if x in ("legging", "leggings"):                             return "Leggings"
     if x in ("sneaker", "sneakers"):                            return "Sneakers"
@@ -128,7 +128,7 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
             if x in ("hoodie", "hoodies"):                               return "Hoodies"
             if x in ("jacket", "jackets", "coat", "coats"):              return "Jackets"
             if x in ("sweater", "sweaters", "jumper", "jumpers"):        return "Sweaters"
-            if x in ("dress", "dresses"):                                 return "Dresses"
+            if x in ("dress", "dresses"):                                 return "Dress"
             if x in ("skirt", "skirts"):                                  return "Skirts"
             if x in ("legging", "leggings"):                              return "Leggings"
             if x in ("sneaker", "sneakers"):                              return "Sneakers"
@@ -150,7 +150,7 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
         allowed_types_map = {
             "LOWER_BODY": ["Jeans", "Trousers", "Shorts", "Skirts", "Leggings", "Track Pants"],
             "UPPER_BODY": ["Top", "Shirts", "Tshirts", "Sweaters", "Sweatshirts", "Jackets", "Blazers", "Coats", "Hoodies"],
-            "FULL_BODY":  ["Dresses", "Jumpsuits", "Kurtas", "Kurtis", "Gowns"],
+            "FULL_BODY":  ["Dress", "Jumpsuits", "Kurtas", "Kurtis", "Gowns"],
             "FOOTWEAR":   ["Sneakers", "Casual Shoes", "Sports Shoes", "Flats", "Heels", "Boots"],
         }
         exclude_categories_default = ["Accessories", "Personal Care", "Free Items"]
@@ -204,7 +204,7 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
             if allowed_categories:
                 strict_must.append({"terms": {"category": allowed_categories}})
             # Add gender requirement for gender-specific items
-            if gender_hint == "Women" and forced_type in ["Dresses", "Skirts", "Blouses"]:
+            if gender_hint == "Women" and forced_type in ["Dress", "Skirts", "Blouses"]:
                 strict_must.append({"term": {"gender": "Women"}})
             elif gender_hint == "Men" and forced_type in ["Shirts", "Tshirts", "Trousers", "Jeans", "Hoodies", "Jackets"]:
                 strict_must.append({"terms": {"gender": ["Men", "Unisex"]}})
