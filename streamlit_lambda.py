@@ -575,14 +575,15 @@ def get_html_content():
             // Upload to backend
             const apiBase   = (window.location.origin + window.location.pathname).replace(/\/$/, '');
             const uploadUrl = `${apiBase}/upload`;
-            console.log('Uploading to:', uploadUrl, 'type:', imageType, 'user:', sessionUserId);
+            console.log('Uploading to:', uploadUrl, 'type:', imageType, 'user:', sessionUserId, 'filename:', file.name);
             const resp = await fetch(uploadUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 user_id: sessionUserId,
                 image: base64Data,
-                image_type: imageType
+                image_type: imageType,
+                original_filename: file.name  // NEW: Capture original filename
               })
             });
             let resultText = '';

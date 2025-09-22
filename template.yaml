@@ -20,6 +20,26 @@ Resources:
             AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
             AllowedOrigins: ['*']
             MaxAge: 3600
+  
+  # DynamoDB Analytics Table
+  UserAnalyticsTable:  
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-virtual-tryon-analytics"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: N
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
   ProcessedBucket:
     Type: AWS::S3::Bucket
@@ -147,9 +167,14 @@ Resources:
         Variables:
           UPLOAD_BUCKET_NAME:    !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
-          DATASET_BUCKET_NAME:   !Ref DatasetBucket    # <-- NEW
+          DATASET_BUCKET_NAME:   !Ref DatasetBucket   
+          USER_ANALYTICS_TABLE: !Ref UserAnalyticsTable 
+
+
 
       Policies:
+        - DynamoDBCrudPolicy: 
+            TableName: !Ref UserAnalyticsTable
         - S3CrudPolicy:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
