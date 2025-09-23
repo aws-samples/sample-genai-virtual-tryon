@@ -103,7 +103,7 @@ def detect_article_type(image_key, bucket):
         ('Shorts',    ['shorts','bermuda shorts']),
         ('Skirts',    ['skirt']),
         ('Leggings',  ['leggings','tights','yoga pants']),
-        ('Dresses',   ['dress','gown','sundress','evening dress']),
+        ('Dress',     ['dress','gown','sundress','evening dress']),
         ('Sneakers',  ['sneaker','trainer','running shoe','athletic shoe']),
         ('Boots',     ['boot','ankle boot','chelsea boot']),
         ('Heels',     ['heel','stiletto','pump']),

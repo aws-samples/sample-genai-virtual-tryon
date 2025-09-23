@@ -144,7 +144,7 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
         default_type_map = {
             "LOWER_BODY": "Jeans",
             "UPPER_BODY": "Shirts",
-            "FULL_BODY":  "Dresses",
+            "FULL_BODY":  "Dress",
             "FOOTWEAR":   "Sneakers",
         }
         allowed_types_map = {
@@ -189,7 +189,7 @@ def search_similar_products(opensearch_client, embedding, clothing_type=None, ga
                 ("Jeans",    ["jean","denim"]),
                 ("Tshirts",  ["tshirt","t-shirt","tee"]),
                 #("Shirts",   ["shirt"]),
-                ("Dresses",  ["dress"]),
+                ("Dress",  ["dress"]),
                 ("Skirts",   ["skirt"]),
                 ("Trousers", ["trouser","pant","chino"]),
                 ("Jackets",  ["jacket","coat"]),
