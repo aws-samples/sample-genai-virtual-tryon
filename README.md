@@ -1,258 +1,186 @@
-# Virtual Try-On Chatbot Application
+# Virtual Try-On GenAI Application
 
-A serverless web application that allows users to upload photos and virtually try on clothing items using AWS services through an interactive chatbot interface.
+A production-ready serverless application that combines AI-powered virtual clothing try-on with intelligent fashion recommendations using AWS AI services.
+
+[![AWS](https://img.shields.io/badge/AWS-Serverless-orange)](https://aws.amazon.com/)
+[![Python](https://img.shields.io/badge/Python-3.9+-blue)](https://python.org/)
+[![AI](https://img.shields.io/badge/AI-Bedrock%20%7C%20Nova%20Canvas-green)](https://aws.amazon.com/bedrock/)
+[![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+
+## Features
+
+- **AI Virtual Try-On**: Amazon Nova Canvas for realistic clothing application
+- **Smart Search**: Natural language queries with goal-oriented results ("blue dress under $100")
+- **Personalized Recommendations**: Multimodal AI with clothing recommendations
+- **Business Analytics**: User behavior tracking and retail insights
+
 
 ## Architecture
 
 The solution uses the following AWS services:
-- **AWS Lambda**: Three functions for frontend, backend processing, and recommendations
+- **AWS Lambda**: Five functions for frontend, virtual try-on, recommendations, data ingestion, and text search
 - **Amazon S3**: Three buckets for uploads, processed images, and clothing dataset
 - **Amazon Rekognition**: For person detection in uploaded photos
-- **Amazon Bedrock**: For AI-powered virtual clothing application and style analysis
+- **Amazon Bedrock**: For AI-powered virtual clothing application and style analysis (Nova Canvas + Titan)
+- **OpenSearch Serverless**: For vector similarity search and fashion recommendations
+- **DynamoDB**: For user analytics and behavior tracking
 - **Amazon API Gateway**: Regional endpoint for exposing Lambda functions
 - **CloudWatch**: For logging and monitoring
 
-## Prerequisites
+### System Flow
+```
+User Upload → API Gateway → Lambda Functions → AI Processing → Results
+     ↓              ↓              ↓              ↓           ↓
+ Web Browser → S3 Storage → Bedrock AI → OpenSearch → Analytics
+```
 
-- AWS CLI installed and configured with appropriate permissions
-- AWS SAM CLI installed (version 1.50.0 or later)
-- Python 3.9 or later
-- An AWS account with permissions for Lambda, S3, API Gateway, Rekognition, and Bedrock
+
+### Components
+- **5 Lambda Functions**: Frontend, Virtual Try-On, Recommendations, Data Ingestion, Text Search
+- **3 S3 Buckets**: User uploads, processed images, fashion dataset (60+ items)
+- **OpenSearch Serverless**: Vector similarity search with kNN indexing
+- **DynamoDB**: User analytics with enhanced gender tracking
+- **API Gateway**: RESTful endpoints with CORS support
+- **Amazon Bedrock**: Nova Canvas (try-on) + Titan (embeddings)
+- **AWS Rekognition**: Person detection and image analysis
 
 ## Quick Start
 
-### 1. Clone and Setup
-```bash
-git clone <repository-url>
-cd genai_thoughtleadeship
-```
+### Prerequisites
+- AWS CLI configured with appropriate permissions
+- AWS SAM CLI (version 1.50.0+)
+- Python 3.9+
+- AWS account with Bedrock, Lambda, S3, OpenSearch access
 
-### 2. Install Dependencies
+### 1. Deploy Infrastructure
 ```bash
+# Clone repository
+git clone <your-repository-url>
+cd VirtualTryOne-GenAI
+
+# Install dependencies and deploy
 pip install -r requirements.txt
-```
-### 3. Replace stack_name and s3_prefix
-```bash
-
-# In samconfig.toml, replace the "stack_name" and "s3_prefix" with your stack name and s3 prefix before deploying. 
-
-```
-
-### 4. Deploy the Application
-```bash
-# Build the application
 sam build
+sam deploy --guided  # Creates samconfig.toml automatically
 
-# Deploy with guided setup (first time)
-sam deploy --guided
-
-# For subsequent deployments
+# Subsequent deployments
 sam deploy
 ```
 
-### 5. Upload Dataset
+### 2. Setup Fashion Dataset
 ```bash
+# Upload 60+ fashion items to S3
+python mini_dataset_uploader.py
 
-# Run the command to upload images to s3 bucket. The command also uploads the csv and json files.
-                            
-python mini_dataset_uploader.py     
-
-```
-
-### 6. Updating the dataset
-```bash
-
-# Run this command whenever you add/rename images or edit the csv so recommendations reflect the latest data. This will rebuild the index from what's in s3. Make sure to upload your new dataset to s3 before running this command. Replace "< YourDataIngestionFunctionName >" with the actual name of your Data Ingestion Function. 
-                            
-aws lambda invoke \            
-  --function-name < YourDataIngestionFunctionName > \
+# Build searchable vector index
+aws lambda invoke \
+  --function-name <YourStackName>-DataIngestionFunction-<ID> \
   --payload '{}' \
-  resp.json && cat resp.json
+  response.json
 ```
 
-### 7. Access the Application
-After deployment, SAM will output the web application URL:
-```
-WebAppUrl: https://{api-id}.execute-api.{region}.amazonaws.com/dev/
-```
-
-## How to Use the Chatbot
-
-### Step 1: Upload Your Photo
-1. Open the web application in your browser
-2. Click the "Upload" button
-3. Select a clear photo of yourself
-4. Wait for confirmation: "Your photo uploaded successfully!"
-
-### Step 2: Upload Clothing Item
-1. Click "Upload" again
-2. Select an image of the clothing item you want to try
-3. Wait for confirmation: "Clothing item uploaded successfully!"
-
-### Step 3: Specify Clothing Type
-Type one of the following clothing types:
-- `shirt`
-- `dress` 
-- `jacket`
-- `pants`
-
-### Step 4: View Results
-- The chatbot will show you the virtual try-on result
-- Click "Get Similar Items" to see recommendations
-
-## Supported Image Formats
-
-- **PNG** - Portable Network Graphics
-- **JPEG/JPG** - Joint Photographic Experts Group
-- **GIF** - Graphics Interchange Format
-- **BMP** - Bitmap
-- **WEBP** - Web Picture format
-
-**File Size Limit**: 1MB per image
-
-## Setting Up Clothing Dataset (Optional)
-
-To enable recommendations, upload clothing images to the dataset S3 bucket:
-
-### Bucket Structure:
-```
-{stack-name}-dataset-{account-id}/
-├── clothing/
-│   ├── shirt/
-│   │   ├── shirt1.jpg
-│   │   ├── shirt2.jpg
-│   │   └── shirt3.jpg
-│   ├── dress/
-│   │   ├── dress1.jpg
-│   │   ├── dress2.jpg
-│   │   └── dress3.jpg
-│   ├── jacket/
-│   │   ├── jacket1.jpg
-│   │   └── jacket2.jpg
-│   └── pants/
-│       ├── pants1.jpg
-│       └── pants2.jpg
-```
-
-### Upload via AWS CLI:
+### 3. Access Application
 ```bash
-# Get bucket name from SAM output
-aws s3 cp clothing-images/ s3://your-dataset-bucket/clothing/ --recursive
+# Get your web app URL from SAM output:
+# WebAppUrl: https://{api-id}.execute-api.{region}.amazonaws.com/dev/
+```
+
+## How It Works
+
+### User Journey
+1. **Upload Photo**: User uploads their photo via drag-and-drop interface
+2. **Choose Clothing**: Upload own clothing or search the fashion dataset
+3. **AI Processing**: Nova Canvas applies clothing with realistic fit
+4. **Get Recommendations**: AI suggests similar items based on preferences
+5. **Analytics**: User behavior tracked for business insights
+
+### Search Examples
+```
+"blue dress under $100"          → Price-filtered results
+"red jacket for winter"          → Seasonal recommendations  
+"casual jeans"                   → Style-based matching
+"women's formal wear"            → Gender-specific results
+```
+
+## Lambda Functions
+
+| Function | Purpose | Key Features |
+|----------|---------|--------------|
+| **WebFrontend** | Chatbot interface | Drag-and-drop uploads, request routing, CORS |
+| **VirtualTryOn** | AI try-on processing | Nova Canvas integration, garment detection, analytics |
+| **Recommend** | AI recommendations | Multimodal embeddings, gender-aware matching |
+| **DataIngestion** | Dataset processing | Vector indexing, batch processing, metadata extraction |
+| **TextSearch** | Smart search | Goal-oriented agent, natural language processing |
+
+## Analytics
+
+View business insights with the analytics dashboard:
+
+```bash
+python quick_analytics.py
+```
+
+**Sample Output:**
+```
+VIRTUAL TRY-ON QUICK ANALYTICS
+========================================
+
+USER STATS:
+   Total try-ons: 156
+   Unique users: 23
+   Avg per user: 6.8
+
+CLOTHING CATEGORIES:
+   FULL_BODY       89 (57.1%)
+   UPPER_BODY      45 (28.8%)
+   LOWER_BODY      22 (14.1%)
+
+MOST POPULAR CLOTHING FROM RETAILER:
+    12x  Blue Long Sleeve Elegant Dress
+     8x  Multi Jackets
+     6x  Pink Dress
 ```
 
 ## Project Structure
 
 ```
-genai_thoughtleadeship/
-├── README.md                 # This file
-├── template.yaml            # CloudFormation/SAM template
-├── requirements.txt         # Python dependencies
-├── streamlit_lambda.py      # Frontend chatbot interface
-├── virtual_tryon_lambda.py  # Virtual try-on processing
-├── recommend.py             # Clothing recommendations
-└── samconfig.toml          # SAM deployment configuration
+VirtualTryOne-GenAI/
+├── README.md                    # This guide
+├── template.yaml               # AWS SAM infrastructure
+├── requirements.txt            # Python dependencies
+├── samconfig.toml              # Deployment configuration
+│
+├── Lambda Functions
+│   ├── streamlit_lambda.py     # Web frontend & chatbot
+│   ├── virtual_tryon_lambda.py # AI virtual try-on engine
+│   ├── recommend.py            # Recommendation engine
+│   ├── data_ingestion.py       # Dataset processing
+│   └── text_based_search.py    # Smart fashion search
+│
+├── Utilities
+│   ├── quick_analytics.py      # Analytics dashboard
+│   ├── mini_dataset_uploader.py # Dataset uploader
+│   └── get_function_name.py    # Helper utilities
+│
+└── Dataset
+    ├── fashion_dataset.csv     # Fashion metadata
+    └── datasets/small-fashion-dataset/images/ # Fashion images
 ```
 
-## Lambda Functions
-
-### 1. WebFrontendFunction (`streamlit_lambda.py`)
-- **Purpose**: Serves the chatbot interface and handles image uploads
-- **Endpoints**: 
-  - `GET /` - Serves HTML chatbot interface
-  - `POST /` - Handles image uploads and routing
-  - `POST /recommend` - Processes recommendation requests
-- **Memory**: 512MB
-- **Timeout**: 30 seconds
-
-### 2. VirtualTryOnFunction (`virtual_tryon_lambda.py`)
-- **Purpose**: Processes virtual try-on using Bedrock AI
-- **Features**: Person detection, image validation, AI clothing application
-- **Memory**: 1024MB
-- **Timeout**: 30 seconds
-
-### 3. RecommendFunction (`recommend.py`)
-- **Purpose**: Analyzes user style and suggests similar clothing
-- **Features**: Style analysis, dataset querying, personalized recommendations
-- **Memory**: 1024MB
-- **Timeout**: 30 seconds
-
-## S3 Buckets
-
-### Upload Bucket (`{stack-name}-uploads-{account-id}`)
-- Stores original user photos and clothing images
-- Structure: `{user-id}/person.{format}`, `{user-id}/clothing.{format}`
-
-### Processed Bucket (`{stack-name}-processed-{account-id}`)
-- Stores virtual try-on results
-- Structure: `{user-id}/{clothing-type}_result.{format}`
-
-### Dataset Bucket (`{stack-name}-dataset-{account-id}`)
-- Stores clothing images for recommendations
-- Structure: `clothing/{type}/{image-name}.{format}`
-
-## Monitoring and Debugging
+## Monitoring & Troubleshooting
 
 ### CloudWatch Logs
-Monitor the application through CloudWatch log groups:
+Monitor through log groups:
 - `/aws/lambda/{stack-name}-WebFrontendFunction-{id}`
 - `/aws/lambda/{stack-name}-VirtualTryOnFunction-{id}`
 - `/aws/lambda/{stack-name}-RecommendFunction-{id}`
-
-### Common Issues
-
-**403 Forbidden Error**:
-- Check API Gateway regional endpoint configuration
-- Verify Lambda function permissions
-
-**Image Upload Fails**:
-- Ensure image is under 1MB
-- Check supported formats (PNG, JPEG, GIF, BMP, WEBP)
-- Verify S3 bucket permissions
-
-**No Recommendations**:
-- Upload clothing images to dataset bucket
-- Check bucket structure matches expected format
-
-## Customization
-
-### Adding New Clothing Types
-1. Update the clothing type validation in `virtual_tryon_lambda.py`
-2. Add new categories to the dataset bucket structure
-3. Update the chatbot instructions in `streamlit_lambda.py`
-
-### Modifying AI Prompts
-Edit the prompts in:
-- `virtual_tryon_lambda.py` - Virtual try-on instructions
-- `recommend.py` - Style analysis prompts
-
-### Changing Image Limits
-Update size limits in:
-- `streamlit_lambda.py` - Frontend validation (JavaScript)
-- `store_uploaded_image()` - Backend validation
-
-## Security Considerations
-
-- **Image Storage**: Implement S3 lifecycle policies to delete old images
-- **Authentication**: Add user authentication for production use
-- **Input Validation**: Images are validated for format and size
-- **CORS**: Configured for web browser access
-- **IAM**: Functions use least-privilege permissions
-
-## Cost Optimization
-
-- **S3 Lifecycle**: Set up automatic deletion of old images
-- **Lambda Memory**: Adjust memory allocation based on usage patterns
-- **API Gateway**: Monitor request patterns and optimize caching
-- **Bedrock**: Monitor AI model usage and costs
 
 
 ## Contributing
 
 1. Fork the repository
-2. Create a feature branch
-3. Make changes and test locally
-4. Submit a pull request
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit changes (`git commit -m 'Add amazing feature'`)
+4. Push to branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
 
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.

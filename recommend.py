@@ -1,3 +1,23 @@
+"""
+AI Recommendation Engine Lambda Function
+=======================================
+
+Purpose: Generates personalized fashion recommendations using multimodal AI
+
+Key Features:
+- Multimodal embeddings (Amazon Titan Image+Text model)
+- Vector similarity search in OpenSearch Serverless
+- Gender-aware recommendations (Men/Women/Unisex filtering)
+- Article type consistency (Dress→Dress, Jeans→Jeans)
+- Smart fallback hierarchy: strict type → subcategory → general
+- Presigned URL generation for secure image access
+- Deduplication and result optimization
+
+Input: Person image + clothing context + optional filters
+Output: Ranked list of similar fashion items with try-on capability
+AI Models: Amazon Titan Multimodal Embeddings, OpenSearch kNN
+"""
+
 import boto3
 import json
 import base64

@@ -12,7 +12,7 @@ STACK_NAME = "harshitatestingfinal"  # Your CloudFormation stack name
 REGION = "us-east-1"
 
 def get_table():
-    table_name = f"{STACK_NAME}-user-analytics"
+    table_name = f"{STACK_NAME}-virtual-tryon-analytics"
     print(f" Using table: {table_name}")
     return boto3.resource('dynamodb', region_name=REGION).Table(table_name)
 
@@ -23,40 +23,30 @@ def get_all_records():
     return response['Items']
 
 # Quick Analytics Functions
-def most_popular_items():
-    """Show top 10 most tried items"""
-    records = get_all_records()
-    filenames = [r.get('clothing_filename', 'Unknown') for r in records]
-    popular = Counter(filenames).most_common(10)
-    
-    print(" TOP 10 MOST POPULAR ITEMS:")
-    for filename, count in popular:
-        print(f"   {count:3d}x  {filename}")
-
 def garment_breakdown():
     """Show breakdown by garment category"""
     records = get_all_records()
     categories = [r.get('garment_category', 'Unknown') for r in records]
     breakdown = Counter(categories)
     
-    print("🏷️  CLOTHING CATEGORIES:")
+    print("CLOTHING CATEGORIES:")
     for category, count in breakdown.most_common():
         pct = (count / len(records)) * 100
         print(f"   {category:15} {count:3d} ({pct:4.1f}%)")
 
 def most_popular_dataset_items():
-    """Show most popular dataset items that were tried on"""
+    """Show most popular dataset items that were tried on (store's popular clothing)"""
     records = get_all_records()
     dataset_records = [r for r in records if r.get('clothing_source') == 'dataset']
     
     if not dataset_records:
-        print("📊 POPULAR DATASET ITEMS: No dataset items found")
+        print("POPULAR CLOTHING FROM RETAILER: No dataset items found")
         return
     
     filenames = [r.get('clothing_filename', 'Unknown') for r in dataset_records]
     popular = Counter(filenames).most_common(10)
     
-    print("TOP 10 MOST POPULAR DATASET ITEMS:")
+    print("MOST POPULAR CLOTHING FROM RETAILER:")
     for filename, count in popular:
         print(f"   {count:3d}x  {filename}")
 
@@ -66,13 +56,13 @@ def dataset_category_breakdown():
     dataset_records = [r for r in records if r.get('clothing_source') == 'dataset']
     
     if not dataset_records:
-        print("📈 DATASET CATEGORIES: No dataset items found")
+        print("DATASET CATEGORIES: No dataset items found")
         return
     
     categories = [r.get('garment_category', 'Unknown') for r in dataset_records]
     breakdown = Counter(categories)
     
-    print("📈 DATASET CLOTHING CATEGORIES:")
+    print("RETAIL DATASET CLOTHING CATEGORIES:")
     for category, count in breakdown.most_common():
         pct = (count / len(dataset_records)) * 100
         print(f"   {category:15} {count:3d} ({pct:4.1f}%)")
@@ -83,7 +73,7 @@ def upload_vs_dataset():
     sources = [r.get('clothing_source', 'unknown') for r in records]
     breakdown = Counter(sources)
     
-    print("UPLOAD vs DATASET:")
+    print("PERSONAL UPLOAD TRY-ON vs RETAIL DATASET TRY-ON:")
     for source, count in breakdown.most_common():
         pct = (count / len(records)) * 100
         print(f"   {source:10} {count:3d} ({pct:4.1f}%)")
@@ -96,7 +86,7 @@ def recent_activity():
     week_ago = int((datetime.now() - timedelta(days=7)).timestamp())
     recent = [r for r in records if int(r.get('timestamp', 0)) >= week_ago]
     
-    print(f" LAST 7 DAYS: {len(recent)} try-ons")
+    print(f"LAST 7 DAYS: {len(recent)} try-ons")
     
     if recent:
         # Daily breakdown
@@ -115,14 +105,14 @@ def user_stats():
     users = [r.get('user_id') for r in records]
     unique_users = len(set(users))
     
-    print(f"👥 USER STATS:")
+    print(f"USER STATS:")
     print(f"   Total try-ons: {len(records)}")
     print(f"   Unique users: {unique_users}")
     if unique_users > 0:
         print(f"   Avg per user: {len(records)/unique_users:.1f}")
 
 if __name__ == "__main__":
-    print("👗 VIRTUAL TRY-ON QUICK ANALYTICS")
+    print("VIRTUAL TRY-ON QUICK ANALYTICS")
     print("=" * 40)
     
     try:
@@ -131,8 +121,6 @@ if __name__ == "__main__":
         garment_breakdown()
         print()
         upload_vs_dataset()
-        print()
-        most_popular_items()
         print()
         most_popular_dataset_items()
         print()

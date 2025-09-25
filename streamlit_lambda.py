@@ -1,3 +1,24 @@
+"""
+Web Frontend Lambda Function  
+============================
+
+Purpose: Serves the chatbot-style web interface and handles user interactions
+
+Key Features:
+- Chatbot-style HTML interface with drag-and-drop uploads
+- Image upload handling and validation (1MB limit, multiple formats)
+- Routes requests to appropriate Lambda functions (try-on, recommendations, search)
+- Real-time processing feedback and status updates
+- Mobile-responsive design with auto-triggered workflows
+- CORS handling for web browser compatibility
+
+Endpoints:
+- GET /: Serves HTML chatbot interface
+- POST /: Handles image uploads and routing
+- POST /recommend: Routes to recommendation engine
+- POST /text-search: Routes to text-based search
+"""
+
 import json
 import base64
 import boto3

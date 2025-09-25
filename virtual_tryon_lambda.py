@@ -1,3 +1,23 @@
+"""
+Virtual Try-On Lambda Function
+=============================
+
+Purpose: Core AI-powered virtual clothing try-on processing using Amazon Nova Canvas
+
+Key Features:
+- Processes person + clothing images for virtual try-on
+- Supports both user uploads and dataset items  
+- Automatic garment type detection (UPPER_BODY, LOWER_BODY, FULL_BODY, FOOTWEAR)
+- Enhanced gender detection (filename parsing + article type inference)
+- Image normalization and validation
+- DynamoDB analytics tracking with complete gender coverage
+- AWS Rekognition integration for person detection
+
+Input: Person image + clothing image (base64 or dataset key)
+Output: Processed virtual try-on image with presigned URL
+AI Models: Amazon Nova Canvas (try-on), AWS Rekognition (detection)
+"""
+
 import boto3
 import json
 import base64
@@ -96,8 +116,7 @@ def detect_article_type(image_key, bucket):
         ('Jackets',   ['jacket','coat','blazer','trench coat','parka','anorak','outerwear']),
         ('Hoodies',   ['hoodie','hooded sweatshirt']),
         ('Sweaters',  ['sweater','jumper','cardigan','pullover','knitwear']),
-    #    ('Shirts',    ['shirt','dress shirt','button-down','collared shirt','blouse']),
-        ('Tshirts',   ['t-shirt','tee','jersey top','crew neck','graphic tee']),
+        ('Shirts',   ['t-shirt','tee','jersey top','crew neck','graphic tee','shirt','dress shirt','button-down','collared shirt','blouse']),
         ('Jeans',     ['jeans','denim pants','denim']),
         ('Trousers',  ['trousers','pants','chinos','slacks','sweatpants','joggers','track pants']),
         ('Shorts',    ['shorts','bermuda shorts']),
@@ -162,7 +181,7 @@ def get_clothing_gender_from_dataset(clothing_dataset_key):
         
         # Enhanced patterns with word boundaries to avoid partial matches
         women_pattern = r'\b(women|womens|woman|female|girl|girls|ladies|lady)\b'
-        men_pattern = r'\b(men|mens|man|mans|male|boy|boys)\b'
+        men_pattern = r'\b(men|mens|man|male|mens|boy|boys)\b'
         
         # Check women's keywords first (more specific)
         if re.search(women_pattern, name_lower):
@@ -178,6 +197,20 @@ def get_clothing_gender_from_dataset(clothing_dataset_key):
     except Exception as e:
         print(f"Failed to infer clothing gender (non-blocking): {e}")
         return None
+
+def infer_gender_from_article_type(article_type):
+    """Infer gender from article type for user uploads"""
+    if not article_type:
+        return 'Unisex'
+    
+    article_lower = article_type.lower()
+    
+    # Traditionally women's clothing
+    if article_lower in ['dress', 'dresses', 'skirt', 'skirts', 'blouse', 'blouses']:
+        return 'Women'
+    
+    # Everything else defaults to Unisex (could be worn by anyone)
+    return 'Unisex'
 
 def normalize_base64_image(b64_str, min_w=512, max_w=4096, max_h=4096, jpeg_quality=90):
     """Ensure image width is within [min_w, max_w] (and height <= max_h), convert to JPEG, return base64."""
@@ -316,7 +349,15 @@ def lambda_handler(event, context):
 
         # NEW: Extract clothing filename and gender for analytics (after detection)
         clothing_filename = extract_clothing_filename(body, clothing_dataset_key, reference_image_key, garment_class, article_type_hint)
-        clothing_gender = get_clothing_gender_from_dataset(clothing_dataset_key)
+        
+        # Enhanced gender detection: dataset items use filename, uploads use article type
+        if clothing_dataset_key:
+            clothing_gender = get_clothing_gender_from_dataset(clothing_dataset_key)
+        else:
+            # For user uploads, infer gender from article type
+            clothing_gender = infer_gender_from_article_type(article_type_hint)
+            print(f"Inferred gender from article type '{article_type_hint}': {clothing_gender}")
+        
         print(f"Clothing filename: {clothing_filename}")
         print(f"Clothing gender: {clothing_gender}")
         

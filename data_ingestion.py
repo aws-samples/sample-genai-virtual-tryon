@@ -1,3 +1,26 @@
+"""
+Fashion Dataset Ingestion Lambda Function
+========================================
+
+Purpose: Processes fashion dataset and builds searchable vector index
+
+Key Features:
+- Scans S3 bucket for fashion images (PNG, JPG, WEBP)
+- Enhanced filename parsing for metadata extraction
+- Generates multimodal embeddings for each item
+- Creates OpenSearch Serverless index with vector search capabilities
+- Batch processing with retry logic and throttling protection
+- Realistic price generation based on clothing categories
+- Comprehensive error handling and progress tracking
+
+Process Flow:
+1. Scan S3 images/ directory
+2. Parse filenames for gender, color, article type
+3. Generate embeddings using Amazon Titan
+4. Index in OpenSearch with kNN vector search
+5. Support up to 1000 items with batching
+"""
+
 import boto3
 import json
 import csv

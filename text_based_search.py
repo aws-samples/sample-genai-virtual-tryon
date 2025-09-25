@@ -1,3 +1,24 @@
+"""
+Goal-Oriented Fashion Search Lambda Function
+==========================================
+
+Purpose: Intelligent text-based fashion search with goal-oriented results
+
+Key Features:
+- Goal-oriented search agent (outfit_planning, price_hunting, style_discovery)
+- Natural language query parsing ("blue dress under $100")
+- Advanced filtering: colors, price ranges, clothing types
+- Auto-correction for common typos
+- Exponential backoff for API throttling
+- Virtual try-on integration for search results
+- Deduplication and presigned URL generation
+
+Search Goals:
+- outfit_planning: Complete outfit coordination (20 results)
+- price_hunting: Budget-focused searches (12 results, price-sorted)
+- style_discovery: Fashion exploration (8 results, relevance-sorted)
+"""
+
 import boto3
 import json
 import os
