@@ -15,17 +15,6 @@ A production-ready serverless application that combines AI-powered virtual cloth
 - **Business Analytics**: User behavior tracking and retail insights
 
 
-## Architecture
-
-The solution uses the following AWS services:
-- **AWS Lambda**: Five functions for frontend, virtual try-on, recommendations, data ingestion, and text search
-- **Amazon S3**: Three buckets for uploads, processed images, and clothing dataset
-- **Amazon Rekognition**: For person detection in uploaded photos
-- **Amazon Bedrock**: For AI-powered virtual clothing application and style analysis (Nova Canvas + Titan)
-- **OpenSearch Serverless**: For vector similarity search and fashion recommendations
-- **DynamoDB**: For user analytics and behavior tracking
-- **Amazon API Gateway**: Regional endpoint for exposing Lambda functions
-- **CloudWatch**: For logging and monitoring
 
 ### System Flow
 ```
@@ -73,6 +62,12 @@ sam deploy
 python mini_dataset_uploader.py
 
 # Build searchable vector index
+
+# Note: Run this command whenever you add/rename images or edit the csv so recommendations reflect the latest data. This will rebuild the index from what's in s3. Make sure to upload your new dataset to s3 before running this command. 
+
+#Replace "< YourDataIngestionFunctionName >" with the actual name of your Data Ingestion Function. 
+                            
+
 aws lambda invoke \
   --function-name <YourStackName>-DataIngestionFunction-<ID> \
   --payload '{}' \
@@ -96,11 +91,19 @@ aws lambda invoke \
 
 ### Search Examples
 ```
-"blue dress under $100"          → Price-filtered results
-"red jacket for winter"          → Seasonal recommendations  
-"casual jeans"                   → Style-based matching
-"women's formal wear"            → Gender-specific results
+"Show blue dresses"              → Price-filtered results
+"show jackets under $80"         → Category and price filtering
 ```
+
+## Sample Test Images
+
+The repository includes sample test images in the `sample-images/` folder that you can use to try out the application:
+
+- **Person Source Images**: Well-lit example base photos that work best with the virtual try-on
+- **Clothing Reference Images**: Clean reference product shots for optimal results
+
+
+These samples help you understand what types of images produce the best results and provide a quick way to test the application without needing your own photos.
 
 ## Lambda Functions
 
