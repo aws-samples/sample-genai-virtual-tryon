@@ -20,6 +20,26 @@ Resources:
             AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
             AllowedOrigins: ['*']
             MaxAge: 3600
+  
+  # DynamoDB Analytics Table
+  UserAnalyticsTable:  
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-virtual-tryon-analytics"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: N
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
   ProcessedBucket:
     Type: AWS::S3::Bucket
@@ -147,9 +167,14 @@ Resources:
         Variables:
           UPLOAD_BUCKET_NAME:    !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
-          DATASET_BUCKET_NAME:   !Ref DatasetBucket    # <-- NEW
+          DATASET_BUCKET_NAME:   !Ref DatasetBucket   
+          USER_ANALYTICS_TABLE: !Ref UserAnalyticsTable 
+
+
 
       Policies:
+        - DynamoDBCrudPolicy: 
+            TableName: !Ref UserAnalyticsTable
         - S3CrudPolicy:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
@@ -169,13 +194,6 @@ Resources:
                 - logs:PutLogEvents
               Resource:
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-VirtualTryOnFunction*:*"
-
-
-
-
-
-
-
 
 
 
@@ -262,27 +280,51 @@ Resources:
               Resource: 
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-DataIngestionFunction*:*"
 
-  StylingTipsFunction:
+
+
+  TextBasedSearchFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ./
-      Handler: styling_tips.lambda_handler
+      Handler: text_based_search.lambda_handler
       Runtime: python3.9
       Timeout: 60
       MemorySize: 512
+      Environment:
+        Variables:
+          DATASET_BUCKET_NAME: !Ref DatasetBucket
+          OPENSEARCH_ENDPOINT: !GetAtt SearchCollection.CollectionEndpoint
+          INDEX_NAME: fashion-products
       Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref DatasetBucket
         - Statement:
             - Effect: Allow
               Action:
-                - bedrock:InvokeModel
-              Resource: '*'
+                - aoss:APIAccessAll
+                - aoss:ReadDocument
+              Resource: !GetAtt SearchCollection.Arn
+
             - Effect: Allow
               Action:
                 - logs:CreateLogGroup
                 - logs:CreateLogStream
                 - logs:PutLogEvents
               Resource: 
-                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-StylingTipsFunction*:*"
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-TextBasedSearchFunction*:*"
+      Events:
+        TextSearchEndpoint:
+          Type: Api
+          Properties:
+            RestApiId: !Ref VirtualTryOnApi
+            Path: /text-search
+            Method: POST
+        TextSearchOptions:
+          Type: Api
+          Properties:
+            RestApiId: !Ref VirtualTryOnApi
+            Path: /text-search
+            Method: OPTIONS
 
   WebFrontendFunction:
     Type: AWS::Serverless::Function
@@ -299,7 +341,7 @@ Resources:
         Variables:
           VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
           RECOMMEND_FUNCTION: !GetAtt RecommendFunction.Arn
-          STYLING_FUNCTION: !GetAtt StylingTipsFunction.Arn
+          TEXT_SEARCH_FUNCTION: !Ref TextBasedSearchFunction
           UPLOAD_BUCKET_NAME: !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
       Policies:
@@ -308,7 +350,7 @@ Resources:
         - LambdaInvokePolicy:
             FunctionName: !Ref VirtualTryOnFunction
         - LambdaInvokePolicy:
-            FunctionName: !Ref StylingTipsFunction 
+            FunctionName: !Ref TextBasedSearchFunction
         - S3CrudPolicy:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
@@ -358,12 +400,7 @@ Resources:
             RestApiId: !Ref VirtualTryOnApi
             Path: /upload
             Method: POST
-        StylingEndpoint:
-          Type: Api
-          Properties:
-            RestApiId: !Ref VirtualTryOnApi
-            Path: /styling
-            Method: POST
+
 
   # API Gateway
   VirtualTryOnApi:
@@ -408,3 +445,4 @@ Outputs:
   DataIngestionFunctionName:
     Description: Data ingestion function name
     Value: !Ref DataIngestionFunction
+

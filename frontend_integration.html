@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Fashion Search + Virtual Try-On</title>
+    <style>
+        .search-container { margin: 20px; }
+        .search-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; margin: 20px; }
+        .item-card { border: 1px solid #ddd; padding: 15px; border-radius: 8px; }
+        .item-image { width: 100%; height: 200px; object-fit: cover; }
+        .tryon-btn { background: #007bff; color: white; border: none; padding: 10px 15px; border-radius: 5px; cursor: pointer; }
+        .tryon-btn:disabled { background: #ccc; cursor: not-allowed; }
+        .photo-upload { margin: 20px; padding: 20px; border: 2px dashed #ddd; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="photo-upload">
+        <h3>Upload Your Photo</h3>
+        <input type="file" id="userPhoto" accept="image/*" onchange="handlePhotoUpload(event)">
+        <div id="photoStatus">No photo uploaded</div>
+    </div>
+
+    <div class="search-container">
+        <h2>Search Fashion Items</h2>
+        <input type="text" id="searchQuery" placeholder="e.g., blue dress under $100" style="width: 300px; padding: 10px;">
+        <button onclick="searchItems()" style="padding: 10px 20px;">Search</button>
+    </div>
+
+    <div id="searchResults" class="search-results"></div>
+
+    <script>
+        let userPhotoBase64 = null;
+
+        function handlePhotoUpload(event) {
+            const file = event.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    userPhotoBase64 = e.target.result.split(',')[1]; // Remove data:image/jpeg;base64,
+                    document.getElementById('photoStatus').textContent = '✅ Photo uploaded!';
+                };
+                reader.readAsDataURL(file);
+            }
+        }
+
+        async function searchItems() {
+            const query = document.getElementById('searchQuery').value;
+            if (!query) return;
+
+            try {
+                const response = await fetch('YOUR_TEXT_SEARCH_LAMBDA_URL', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ query: query })
+                });
+
+                const data = await response.json();
+                displaySearchResults(data.search_results || []);
+            } catch (error) {
+                console.error('Search failed:', error);
+                alert('Search failed: ' + error.message);
+            }
+        }
+
+        function displaySearchResults(items) {
+            const container = document.getElementById('searchResults');
+            container.innerHTML = '';
+
+            items.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'item-card';
+                
+                const canTryOn = item.virtual_tryon && item.virtual_tryon.enabled;
+                const tryOnButton = canTryOn ? 
+                    `<button class="tryon-btn" onclick="tryOnItem('${item.virtual_tryon.dataset_key}', '${item.name}')" ${!userPhotoBase64 ? 'disabled' : ''}>
+                        👗 Try This On
+                    </button>` :
+                    '<span style="color: #999;">Try-on not available</span>';
+
+                card.innerHTML = `
+                    <img src="${item.image_url || 'placeholder.jpg'}" alt="${item.name}" class="item-image">
+                    <h3>${item.name}</h3>
+                    <p>Price: $${item.price}</p>
+                    <p>Color: ${item.color}</p>
+                    <p>Type: ${item.type}</p>
+                    ${tryOnButton}
+                `;
+                
+                container.appendChild(card);
+            });
+        }
+
+        async function tryOnItem(datasetKey, itemName) {
+            if (!userPhotoBase64) {
+                alert('Please upload your photo first');
+                return;
+            }
+
+            try {
+                const response = await fetch('YOUR_VIRTUAL_TRYON_LAMBDA_URL', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        person_image: userPhotoBase64,
+                        clothing_dataset_key: datasetKey,
+                        user_id: 'web_user'
+                    })
+                });
+
+                const result = await response.json();
+                
+                if (result.processed_image_url) {
+                    showTryOnResult(result.processed_image_url, itemName);
+                } else {
+                    alert('Try-on failed: ' + (result.error || 'Unknown error'));
+                }
+            } catch (error) {
+                alert('Try-on failed: ' + error.message);
+            }
+        }
+
+        function showTryOnResult(imageUrl, itemName) {
+            const modal = document.createElement('div');
+            modal.style.cssText = `
+                position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+                background: rgba(0,0,0,0.8); display: flex; justify-content: center; 
+                align-items: center; z-index: 1000;
+            `;
+            
+            modal.innerHTML = `
+                <div style="background: white; padding: 20px; border-radius: 10px; max-width: 90%; max-height: 90%; overflow: auto;">
+                    <h3>Virtual Try-On Result: ${itemName}</h3>
+                    <img src="${imageUrl}" style="max-width: 100%; height: auto;">
+                    <br><br>
+                    <button onclick="this.parentElement.parentElement.remove()" style="padding: 10px 20px;">Close</button>
+                </div>
+            `;
+            
+            document.body.appendChild(modal);
+        }
+    </script>
+</body>
+</html>

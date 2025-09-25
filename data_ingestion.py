@@ -1,3 +1,26 @@
+"""
+Fashion Dataset Ingestion Lambda Function
+========================================
+
+Purpose: Processes fashion dataset and builds searchable vector index
+
+Key Features:
+- Scans S3 bucket for fashion images (PNG, JPG, WEBP)
+- Enhanced filename parsing for metadata extraction
+- Generates multimodal embeddings for each item
+- Creates OpenSearch Serverless index with vector search capabilities
+- Batch processing with retry logic and throttling protection
+- Realistic price generation based on clothing categories
+- Comprehensive error handling and progress tracking
+
+Process Flow:
+1. Scan S3 images/ directory
+2. Parse filenames for gender, color, article type
+3. Generate embeddings using Amazon Titan
+4. Index in OpenSearch with kNN vector search
+5. Support up to 1000 items with batching
+"""
+
 import boto3
 import json
 import csv
@@ -19,7 +42,7 @@ def normalize_article(s: str) -> str:
     if k in ("jean", "jeans", "denim"): return "Jeans"
     if k in ("trouser", "trousers", "pants", "chino", "chinos"): return "Trousers"
     if k in ("skirt", "skirts"): return "Skirts"
-    if k in ("dress", "dresses"): return "Dresses"
+    if k in ("dress", "dresses"): return "Dress"
     if k in ("sweater", "jumpers", "jumper", "knit", "pullover"): return "Sweaters"
     if k in ("jacket", "jackets"): return "Jackets"
     return k.capitalize() if k else "Clothing"
@@ -27,17 +50,19 @@ def infer_subcategory(article_type: str) -> str:
     a = normalize_article(article_type)
     if a in ("Jeans", "Trousers", "Skirts", "Shorts", "Leggings", "Track Pants"):
         return "Bottomwear"
-    if a in ("Dresses", "Jumpsuits"):
+    if a in ("Dress", "Jumpsuits"):
         return "Dresses"
     return "Topwear"
 def parse_from_filename(key: str):
     """
-    Expect keys like: images/ladies_black_hoodie_001.png or men_blue_shirt_002.png
-    Returns a dict with id, color, articleType, displayName, gender.
+    Enhanced parser for complex filenames like: women_blue_long_sleeve_elegant_Dress_029.png
     """
     fname = os.path.basename(key)
-    stem  = os.path.splitext(fname)[0]           # ladies_black_hoodie_001
-    parts = re.split(r"[_\-]+", stem)            # ['ladies','black','hoodie','001']
+    stem = os.path.splitext(fname)[0]
+    parts = re.split(r"[_\-]+", stem)
+    
+    print(f"  Debug: Parsing filename: {fname}")
+    print(f"  Debug: Parts: {parts}")
     
     # Detect gender from filename
     gender = "Unisex"
@@ -48,15 +73,52 @@ def parse_from_filename(key: str):
         elif first_part in ["men", "man", "male", "mens"]:
             gender = "Men"
     
-    # Parse color and article (skip gender prefix if present)
+    # Known clothing types (must match your normalize_article function)
+    clothing_types = ["dress", "dresses", "tshirt", "tshirts", "jeans", "jacket", "jackets", 
+                     "hoodie", "hoodies", "sweater", "sweaters", "top", "tops", "trousers", 
+                     "pants", "skirt", "skirts", "shorts", "leggings"]
+    
+    # Find the clothing type in the parts
+    article_raw = "clothing"
+    article_index = -1
+    
+    for i, part in enumerate(parts):
+        if part.lower() in clothing_types:
+            article_raw = part
+            article_index = i
+            print(f"  Debug: Found clothing type '{part}' at index {i}")
+            break
+    
+    # Extract color (should be right after gender)
     start_idx = 1 if gender != "Unisex" else 0
     color_raw = parts[start_idx] if len(parts) > start_idx else "Multi"
-    article_raw = parts[start_idx + 1] if len(parts) > start_idx + 1 else "Clothing"
+    
+    # Extract descriptive words (between color and clothing type)
+    descriptors = []
+    if article_index > start_idx + 1:
+        descriptors = parts[start_idx + 1:article_index]
+        print(f"  Debug: Found descriptors: {descriptors}")
+    
+    # Get ID (last numeric part)
     pid_raw = parts[-1] if parts and parts[-1].isdigit() else stem
     
+    # Build enhanced display name
     color = color_raw.capitalize()
     article = normalize_article(article_raw)
-    name = f"{color} {article}"
+    
+    # Create descriptive words with proper capitalization
+    style_words = []
+    for desc in descriptors:
+        if desc.lower() not in ['and', 'the', 'a', 'an']:  # Skip common words
+            style_words.append(desc.capitalize())
+    
+    # Build the full display name
+    name_parts = [color]
+    name_parts.extend(style_words)
+    name_parts.append(article)
+    name = " ".join(name_parts)
+    
+    print(f"  Debug: Generated display name: '{name}'")
     
     return {
         "id": pid_raw,
@@ -127,14 +189,7 @@ def lambda_handler(event, context):
                 'statusCode': 500,
                 'body': json.dumps(f'Error scanning images: {str(e)}')
             }
-
-
-
-
-
-
-
-        
+  
         # Initialize OpenSearch
         opensearch_client = get_opensearch_client(opensearch_endpoint)
         setup_opensearch_index(opensearch_client, INDEX_NAME)

@@ -1,10 +1,11 @@
 version = 0.1
 [default.deploy.parameters]
-stack_name = "genai-stack-v3"
+stack_name = "harshitatestingfinal"
 resolve_s3 = true
-s3_prefix = "genai-stack-v3"
+s3_prefix = "harshitatestingfinal"
 region = "us-east-1"
 confirm_changeset = true
 capabilities = "CAPABILITY_IAM"
 parameter_overrides = "StageName=\"dev\""
 image_repositories = []
+disable_rollback = true

@@ -1,3 +1,69 @@
-fashion-dataset-backup/
+# AWS SAM build artifacts
 .aws-sam/
-echo "sshnewkey*"
+
+# Python virtual environment
+venv/
+env/
+.venv/
+.env/
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Personal configuration files
+samconfig.toml
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+resp.json
+response.json
+
+# Backup files
+fashion-dataset-backup/
+*backup*
+
+# SSH keys and secrets
+sshnewkey*
+*.pem
+*.key
+
+# AWS credentials (if any)
+.aws/
+credentials

@@ -1,3 +1,24 @@
+"""
+Web Frontend Lambda Function  
+============================
+
+Purpose: Serves the chatbot-style web interface and handles user interactions
+
+Key Features:
+- Chatbot-style HTML interface with drag-and-drop uploads
+- Image upload handling and validation (1MB limit, multiple formats)
+- Routes requests to appropriate Lambda functions (try-on, recommendations, search)
+- Real-time processing feedback and status updates
+- Mobile-responsive design with auto-triggered workflows
+- CORS handling for web browser compatibility
+
+Endpoints:
+- GET /: Serves HTML chatbot interface
+- POST /: Handles image uploads and routing
+- POST /recommend: Routes to recommendation engine
+- POST /text-search: Routes to text-based search
+"""
+
 import json
 import base64
 import boto3
@@ -129,6 +150,9 @@ def lambda_handler(event, context):
                 elif path.endswith('/styling'):
                     logger.info("Routing to styling handler")
                     return handle_styling(event)
+                elif path.endswith('/text-search'):
+                    logger.info("Routing to text search handler")
+                    return handle_text_search(event)
                 elif 'test' in body and body.get('test') == 'upload':
                     logger.info("Handling test upload request")
                     return {
@@ -197,6 +221,38 @@ def handle_styling(event):
         
     except Exception as e:
         logger.error(f"Error in handle_styling: {str(e)}")
+        return {
+            'statusCode': 500,
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': json.dumps({'error': str(e)})
+        }
+
+def handle_text_search(event):
+    """Handle text-based search requests"""
+    logger.info("=== HANDLING TEXT SEARCH REQUEST ===")
+    try:
+        text_search_function = os.environ.get('TEXT_SEARCH_FUNCTION')
+        if not text_search_function:
+            return {
+                'statusCode': 500,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Text search function not configured'})
+            }
+        
+        response = lambda_client.invoke(
+            FunctionName=text_search_function,
+            Payload=json.dumps(event)
+        )
+        
+        result = json.loads(response['Payload'].read())
+        return {
+            'statusCode': result.get('statusCode', 200),
+            'headers': {'Access-Control-Allow-Origin': '*'},
+            'body': result.get('body', '{}')
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in handle_text_search: {str(e)}")
         return {
             'statusCode': 500,
             'headers': {'Access-Control-Allow-Origin': '*'},
@@ -540,14 +596,15 @@ def get_html_content():
             // Upload to backend
             const apiBase   = (window.location.origin + window.location.pathname).replace(/\/$/, '');
             const uploadUrl = `${apiBase}/upload`;
-            console.log('Uploading to:', uploadUrl, 'type:', imageType, 'user:', sessionUserId);
+            console.log('Uploading to:', uploadUrl, 'type:', imageType, 'user:', sessionUserId, 'filename:', file.name);
             const resp = await fetch(uploadUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 user_id: sessionUserId,
                 image: base64Data,
-                image_type: imageType
+                image_type: imageType,
+                original_filename: file.name  // NEW: Capture original filename
               })
             });
             let resultText = '';
@@ -605,6 +662,58 @@ def get_html_content():
           return stylingWords.some(word => message.toLowerCase().includes(word));
         }
         
+        function isTextSearchQuery(message) {
+          const searchWords = ['find', 'search', 'show', 'cheap', 'expensive', 'affordable', 'premium'];
+          const clothingWords = ['jacket', 'dress', 'shirt', 'jeans', 'pants', 'hoodie', 'sweater'];
+          const colorWords = ['black', 'blue', 'red', 'white', 'green', 'pink', 'grey', 'brown'];
+          
+          return searchWords.some(word => message.toLowerCase().includes(word)) ||
+                 (clothingWords.some(word => message.toLowerCase().includes(word)) && 
+                  (colorWords.some(word => message.toLowerCase().includes(word)) || 
+                   ['cheap', 'expensive'].some(word => message.toLowerCase().includes(word))));
+        }
+        
+        async function handleTextSearch(query) {
+          showTyping();
+          try {
+            const apiBase = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+            const response = await fetch(`${apiBase}/text-search`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query: query })
+            });
+            
+            const data = await response.json();
+            removeTyping();
+            
+            if (data.search_results && data.search_results.length > 0) {
+              let resultsHtml = `${data.agent_response || data.message}<br><div class="recommendations">`;
+              data.search_results.forEach(item => {
+                const canTryOn = item.virtual_tryon && item.virtual_tryon.enabled;
+                const tryOnButton = canTryOn && userPhoto ? 
+                  `<button class="recommend-btn" onclick="tryThisItem('${item.image_url}', '${item.virtual_tryon.dataset_key}', '${item.name}')" style="margin-top:8px;padding:6px 10px;font-size:11px;">Try this on</button>` : 
+                  (canTryOn ? '<div style="font-size:10px;color:#999;margin-top:5px;">Upload photo to try on</div>' : '');
+                
+                resultsHtml += `
+                  <div class="recommendation-item">
+                    <img src="${item.image_url}" alt="${item.name}">
+                    <div class="item-name">${item.name}</div>
+                    <div style="font-size:11px;color:#666;">${item.type} - ${item.color}</div>
+                    <div style="font-size:12px;font-weight:bold;color:#333;">$${item.price}</div>
+                    ${tryOnButton}
+                  </div>`;
+              });
+              resultsHtml += '</div>';
+              addMessage(resultsHtml);
+            } else {
+              addMessage(data.agent_response || data.message || 'No items found matching your search.');
+            }
+          } catch (error) {
+            removeTyping();
+            addMessage('Sorry, there was an error searching for items.');
+          }
+        }
+        
         async function getStylingAdvice(query) {
           showTyping();
           try {
@@ -640,6 +749,8 @@ def get_html_content():
           
           if (isStylingQuery(message)) {
             await getStylingAdvice(message);
+          } else if (isTextSearchQuery(message)) {
+            await handleTextSearch(message);
           } else if ((conversationState === 'ready_for_tryon' || conversationState === 'tryon_complete') && userPhoto) {
             lastClothingType = message.toLowerCase();
             window.currentFilters = parseFilters(message);

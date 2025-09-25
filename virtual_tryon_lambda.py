@@ -1,3 +1,23 @@
+"""
+Virtual Try-On Lambda Function
+=============================
+
+Purpose: Core AI-powered virtual clothing try-on processing using Amazon Nova Canvas
+
+Key Features:
+- Processes person + clothing images for virtual try-on
+- Supports both user uploads and dataset items  
+- Automatic garment type detection (UPPER_BODY, LOWER_BODY, FULL_BODY, FOOTWEAR)
+- Enhanced gender detection (filename parsing + article type inference)
+- Image normalization and validation
+- DynamoDB analytics tracking with complete gender coverage
+- AWS Rekognition integration for person detection
+
+Input: Person image + clothing image (base64 or dataset key)
+Output: Processed virtual try-on image with presigned URL
+AI Models: Amazon Nova Canvas (try-on), AWS Rekognition (detection)
+"""
+
 import boto3
 import json
 import base64
@@ -6,14 +26,17 @@ import datetime
 import uuid
 import io
 from PIL import Image
+import time
 
 bedrock = boto3.client("bedrock-runtime")
 s3 = boto3.client("s3")
 rekognition = boto3.client("rekognition")
+dynamodb = boto3.resource('dynamodb')
 
 upload_bucket  = os.environ.get("UPLOAD_BUCKET_NAME")
 output_bucket  = os.environ.get("PROCESSED_BUCKET_NAME")
-dataset_bucket = os.environ.get("DATASET_BUCKET_NAME")  # <-- NEW
+dataset_bucket = os.environ.get("DATASET_BUCKET_NAME")  
+analytics_table = os.environ.get('USER_ANALYTICS_TABLE')
 
 
 def get_base64_from_s3(key, bucket):
@@ -52,8 +75,7 @@ def detect_garment_type(image_key, bucket):
         MaxLabels=20,
         MinConfidence=70
     )
-    
-    # Define keywords for each garment type
+
     # Define keywords for each garment type
     footwear_keywords = ['shoe', 'shoes', 'boot', 'boots', 'footwear', 'sneaker', 'sandal', 'heels', 'heel']
     upper_body_keywords = [
@@ -65,16 +87,9 @@ def detect_garment_type(image_key, bucket):
     ]
     full_body_keywords = [
         'dress','gown','jumpsuit','overall','robe'
-        # (intentionally NOT jacket/coat/skirt)
     ]
 
 
-
-    #footwear_keywords = ['shoe', 'shoes', 'boot', 'boots', 'footwear', 'sneaker', 'sandal']
-    #upper_body_keywords = ['shirt', 'sweater', 'blouse', 'top', 'hoodie', 't-shirt']
-    #lower_body_keywords = ['pants', 'jeans', 'shorts', 'trouser', 'leggings']
-    #full_body_keywords = ['dress', 'gown', 'jumpsuit', 'trenchcoat', 'coat', 'jacket', 'suit', 'skirt', 'robe', 'overall']
-    
     # Check for matches in detected labels
     labels = [label['Name'].lower() for label in rekognition_response['Labels']]
     
@@ -101,14 +116,13 @@ def detect_article_type(image_key, bucket):
         ('Jackets',   ['jacket','coat','blazer','trench coat','parka','anorak','outerwear']),
         ('Hoodies',   ['hoodie','hooded sweatshirt']),
         ('Sweaters',  ['sweater','jumper','cardigan','pullover','knitwear']),
-       # ('Shirts',    ['shirt','dress shirt','button-down','collared shirt','blouse']),
-        ('Tshirts',   ['t-shirt','tee','jersey top','crew neck','graphic tee']),
+        ('Shirts',   ['t-shirt','tee','jersey top','crew neck','graphic tee','shirt','dress shirt','button-down','collared shirt','blouse']),
         ('Jeans',     ['jeans','denim pants','denim']),
         ('Trousers',  ['trousers','pants','chinos','slacks','sweatpants','joggers','track pants']),
         ('Shorts',    ['shorts','bermuda shorts']),
         ('Skirts',    ['skirt']),
         ('Leggings',  ['leggings','tights','yoga pants']),
-        ('Dresses',   ['dress','gown','sundress','evening dress']),
+        ('Dress',     ['dress','gown','sundress','evening dress']),
         ('Sneakers',  ['sneaker','trainer','running shoe','athletic shoe']),
         ('Boots',     ['boot','ankle boot','chelsea boot']),
         ('Heels',     ['heel','stiletto','pump']),
@@ -119,6 +133,84 @@ def detect_article_type(image_key, bucket):
             return artype
     return None
 
+
+def extract_clothing_filename(body, clothing_dataset_key, reference_image_key, garment_class=None, article_type=None):
+    """Extract or generate clothing filename with priority order"""
+    # Priority 1: Dataset filename
+    if clothing_dataset_key:
+        filename = os.path.basename(clothing_dataset_key)
+        print(f"Using dataset filename: {filename}")
+        return filename
+    
+    # Priority 2: Generate intuitive filename for uploads
+    if reference_image_key:
+        # Extract timestamp from the generated key for uniqueness
+        base_filename = os.path.basename(reference_image_key)
+        timestamp_part = base_filename.split('-')[0] if '-' in base_filename else "upload"
+        
+        # Create descriptive filename based on detected garment info
+        if article_type:
+            # Use specific article type (e.g., "uploaded_dress_20250922.jpg")
+            category = article_type.lower()
+        elif garment_class:
+            # Use general garment class (e.g., "uploaded_upper_body_20250922.jpg") 
+            category = garment_class.lower().replace('_', '')
+        else:
+            # Fallback to generic
+            category = "clothing"
+        
+        intuitive_filename = f"uploaded_{category}_{timestamp_part}.jpg"
+        print(f"Generated intuitive filename: {intuitive_filename}")
+        return intuitive_filename
+    
+    # Fallback
+    filename = os.path.basename(reference_image_key) if reference_image_key else "unknown_upload.jpg"
+    print(f"Using fallback filename: {filename}")
+    return filename
+
+def get_clothing_gender_from_dataset(clothing_dataset_key):
+    """Retrieve gender classification for dataset clothing items using word boundaries"""
+    if not clothing_dataset_key:
+        return None
+        
+    try:
+        import re
+        
+        filename = os.path.basename(clothing_dataset_key)
+        name_lower = filename.lower().replace("_", " ").replace("-", " ")
+        
+        # Enhanced patterns with word boundaries to avoid partial matches
+        women_pattern = r'\b(women|womens|woman|female|girl|girls|ladies|lady)\b'
+        men_pattern = r'\b(men|mens|man|male|mens|boy|boys)\b'
+        
+        # Check women's keywords first (more specific)
+        if re.search(women_pattern, name_lower):
+            gender = 'Women'
+        elif re.search(men_pattern, name_lower):
+            gender = 'Men'
+        else:
+            gender = 'Unisex'
+            
+        print(f"Inferred clothing gender: {gender} from filename: {filename} (parsed: '{name_lower}')")
+        return gender
+        
+    except Exception as e:
+        print(f"Failed to infer clothing gender (non-blocking): {e}")
+        return None
+
+def infer_gender_from_article_type(article_type):
+    """Infer gender from article type for user uploads"""
+    if not article_type:
+        return 'Unisex'
+    
+    article_lower = article_type.lower()
+    
+    # Traditionally women's clothing
+    if article_lower in ['dress', 'dresses', 'skirt', 'skirts', 'blouse', 'blouses']:
+        return 'Women'
+    
+    # Everything else defaults to Unisex (could be worn by anyone)
+    return 'Unisex'
 
 def normalize_base64_image(b64_str, min_w=512, max_w=4096, max_h=4096, jpeg_quality=90):
     """Ensure image width is within [min_w, max_w] (and height <= max_h), convert to JPEG, return base64."""
@@ -143,6 +235,56 @@ def normalize_base64_image(b64_str, min_w=512, max_w=4096, max_h=4096, jpeg_qual
     img.save(out, format="JPEG", quality=jpeg_quality)
     out.seek(0)
     return base64.b64encode(out.getvalue()).decode("utf-8")
+
+def track_user_activity(user_id, activity_data):
+    """Track user try-on activity for analytics with enhanced insights"""
+    if not analytics_table:
+        return
+    
+    try:
+        from datetime import datetime
+        
+        table = dynamodb.Table(analytics_table)
+        # Use numeric timestamp for DynamoDB sort key compatibility
+        import time
+        timestamp = int(time.time())  # Correct Unix times date issue
+        timestamp_readable = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        
+        print(f"Recording analytics at timestamp: {timestamp} ({timestamp_readable})")
+        
+        # Build analytics item with optimized field order for DynamoDB readability
+        analytics_item = {
+            # PRIMARY KEYS (Always first)
+            'user_id': user_id,
+            'timestamp': timestamp,
+            
+            # HUMAN-READABLE INFO (Most important for viewing)
+            'timestamp_readable': timestamp_readable,
+            'session_id': activity_data.get('session_id'),
+            'clothing_filename': activity_data.get('clothing_filename'),
+            
+            # CLOTHING DETAILS (Core analytics data)
+            'garment_category': activity_data.get('garment_type'),
+            'article_type': activity_data.get('article_type'),
+            'clothing_gender_category': activity_data.get('clothing_gender'),
+            'clothing_source': activity_data.get('clothing_source'),
+            
+            # TECHNICAL DATA (Supporting info)
+            'clothing_s3_path': activity_data.get('clothing_s3_key'),
+            
+            # SYSTEM METADATA (Auto-cleanup after 1 year)
+            'ttl': int(datetime.now().timestamp()) + (365 * 24 * 60 * 60)
+        }
+        
+        # Remove None values to keep DynamoDB clean
+        analytics_item = {k: v for k, v in analytics_item.items() if v is not None}
+        
+        table.put_item(Item=analytics_item)
+        print(f"Enhanced analytics tracked for user {user_id}: {len(analytics_item)} fields")
+        
+    except Exception as e:
+        print(f"Failed to track enhanced activity: {e}")
+
 
 
 def lambda_handler(event, context):
@@ -173,6 +315,10 @@ def lambda_handler(event, context):
         user_image_base64 = normalize_base64_image(user_image_base64)         # <-- normalize
         # (optional) overwrite S3 with normalized bytes for consistency in logs/rekognition
         save_base64_image_to_s3(user_image_base64, user_image_key, upload_bucket)
+        
+        session_id = f"{timestamp}-{unique_id}"
+        user_id = body.get('user_id', 'anonymous')
+
         # Determine clothing reference image source
         if clothing_dataset_key:
             if not dataset_bucket:
@@ -193,15 +339,40 @@ def lambda_handler(event, context):
             reference_image_base64 = normalize_base64_image(raw_b64)          # <-- normalize
             save_base64_image_to_s3(reference_image_base64, reference_image_key, upload_bucket)
 
-
-
-        # Detect garment type
+        # Detect garment type first
         garment_class = detect_garment_type(reference_image_key, upload_bucket)
 
         # detect specific article type to keep recommendations in-family
         article_type_hint = detect_article_type(reference_image_key, upload_bucket)
         print(f"Detected article_type_hint: {article_type_hint}")
         print(f"Detected garment type: {garment_class}")
+
+        # NEW: Extract clothing filename and gender for analytics (after detection)
+        clothing_filename = extract_clothing_filename(body, clothing_dataset_key, reference_image_key, garment_class, article_type_hint)
+        
+        # Enhanced gender detection: dataset items use filename, uploads use article type
+        if clothing_dataset_key:
+            clothing_gender = get_clothing_gender_from_dataset(clothing_dataset_key)
+        else:
+            # For user uploads, infer gender from article type
+            clothing_gender = infer_gender_from_article_type(article_type_hint)
+            print(f"Inferred gender from article type '{article_type_hint}': {clothing_gender}")
+        
+        print(f"Clothing filename: {clothing_filename}")
+        print(f"Clothing gender: {clothing_gender}")
+        
+        track_user_activity(user_id, {
+            'garment_type': garment_class,
+            'article_type': article_type_hint,
+            'clothing_source': 'dataset' if clothing_dataset_key else 'upload',
+            'session_id': session_id,
+            
+            # ENHANCED ANALYTICS FIELDS
+            'clothing_filename': clothing_filename,
+            'clothing_s3_key': reference_image_key,
+            'clothing_gender': clothing_gender
+        })
+
         
         # Prepare Nova Canvas request payload
         payload = {
@@ -242,6 +413,7 @@ def lambda_handler(event, context):
             "body": json.dumps({
                 "message": "Virtual try-on completed successfully",
                 "processed_image_url": presigned_url,
+                "session_id": session_id,
                 "garment_type": garment_class,
                 "article_type_hint": article_type_hint
             })
