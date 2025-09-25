@@ -5,7 +5,6 @@ A production-ready serverless application that combines AI-powered virtual cloth
 [![AWS](https://img.shields.io/badge/AWS-Serverless-orange)](https://aws.amazon.com/)
 [![Python](https://img.shields.io/badge/Python-3.9+-blue)](https://python.org/)
 [![AI](https://img.shields.io/badge/AI-Bedrock%20%7C%20Nova%20Canvas-green)](https://aws.amazon.com/bedrock/)
-[![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 ## Features
 
@@ -65,7 +64,7 @@ python mini_dataset_uploader.py
 
 # Note: Run this command whenever you add/rename images or edit the csv so recommendations reflect the latest data. This will rebuild the index from what's in s3. Make sure to upload your new dataset to s3 before running this command. 
 
-#Replace "< YourDataIngestionFunctionName >" with the actual name of your Data Ingestion Function. 
+# Replace "< YourDataIngestionFunctionName >" with the actual name of your Data Ingestion Function. 
                             
 
 aws lambda invoke \
