@@ -9,6 +9,167 @@ Parameters:
     Description: API Gateway stage name
 
 Resources:
+  # VPC Infrastructure
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-vpc"
+
+  # Private Subnets for Lambda
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-private-subnet-1"
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-private-subnet-2"
+
+  # Public Subnets for NAT Gateway
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.101.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-public-subnet-1"
+
+  # Internet Gateway
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-igw"
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref InternetGateway
+      VpcId: !Ref VPC
+
+  # NAT Gateway for Lambda internet access
+  NatGatewayEIP:
+    Type: AWS::EC2::EIP
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      Domain: vpc
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatGatewayEIP.AllocationId
+      SubnetId: !Ref PublicSubnet1
+
+  # Route Tables
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-public-routes"
+
+  DefaultPublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet1
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-private-routes"
+
+  DefaultPrivateRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet1
+
+  PrivateSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet2
+
+  # Security Group for Lambda functions
+  LambdaSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for Lambda functions
+      VpcId: !Ref VPC
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-lambda-sg"
+
+  # KMS Key for Lambda Environment Variable Encryption
+  LambdaKMSKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: KMS key for Lambda environment variable encryption
+      KeyPolicy:
+        Statement:
+          - Sid: Enable IAM User Permissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+          - Sid: Allow Lambda service to use the key
+            Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action:
+              - kms:Decrypt
+              - kms:DescribeKey
+            Resource: "*"
+
+  LambdaKMSKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${AWS::StackName}-lambda-env-key"
+      TargetKeyId: !Ref LambdaKMSKey
   # S3 Buckets
   UploadBucket:
     Type: AWS::S3::Bucket
@@ -153,6 +314,26 @@ Resources:
       - RecommendFunction
       - DataIngestionFunction
       - SearchCollection
+
+  # SQS Dead Letter Queue
+  VirtualTryOnDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-virtual-tryon-dlq"
+      MessageRetentionPeriod: 1209600  # 14 days
+      VisibilityTimeout: 5400  # 90 minutes (same as main queue)
+
+  # SQS Main Queue for Virtual Try-On Processing
+  VirtualTryOnQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-virtual-tryon-queue"
+      VisibilityTimeout: 5400  # 90 minutes (6x longest Lambda timeout of 900s)
+      MessageRetentionPeriod: 1209600  # 14 days
+      ReceiveMessageWaitTimeSeconds: 20  # Long polling
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt VirtualTryOnDLQ.Arn
+        maxReceiveCount: 3  # Retry 3 times before sending to DLQ
         
   # Lambda Functions
   VirtualTryOnFunction:
@@ -163,14 +344,22 @@ Resources:
       Runtime: python3.9
       Timeout: 180
       MemorySize: 1024
+      ReservedConcurrentExecutions: 10
+      Tracing: Active
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
+      KmsKeyArn: !GetAtt LambdaKMSKey.Arn
       Environment:
         Variables:
-          UPLOAD_BUCKET_NAME:    !Ref UploadBucket
+          UPLOAD_BUCKET_NAME: !Ref UploadBucket
           PROCESSED_BUCKET_NAME: !Ref ProcessedBucket
-          DATASET_BUCKET_NAME:   !Ref DatasetBucket   
-          USER_ANALYTICS_TABLE: !Ref UserAnalyticsTable 
-
-
+          DATASET_BUCKET_NAME: !Ref DatasetBucket
+          USER_ANALYTICS_TABLE: !Ref UserAnalyticsTable
+          VIRTUAL_TRYON_QUEUE_URL: !Ref VirtualTryOnQueue
 
       Policies:
         - DynamoDBCrudPolicy: 
@@ -179,13 +368,27 @@ Resources:
             BucketName: !Ref UploadBucket
         - S3CrudPolicy:
             BucketName: !Ref ProcessedBucket
-        - S3ReadPolicy:                 # <-- NEW (read dataset images)
+        - S3ReadPolicy:
             BucketName: !Ref DatasetBucket
         - RekognitionDetectOnlyPolicy: {}
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt VirtualTryOnQueue.QueueName
+        - SQSPollerPolicy:
+            QueueName: !GetAtt VirtualTryOnQueue.QueueName
         - Statement:
             - Effect: Allow
               Action:
                 - bedrock:InvokeModel
+              Resource: '*'
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+              Resource: !GetAtt LambdaKMSKey.Arn
+            - Effect: Allow
+              Action:
+                - xray:PutTraceSegments
+                - xray:PutTelemetryRecords
               Resource: '*'
             - Effect: Allow
               Action:
@@ -195,7 +398,16 @@ Resources:
               Resource:
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-VirtualTryOnFunction*:*"
 
-
+  # Explicit Event Source Mapping for SQS
+  VirtualTryOnEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt VirtualTryOnQueue.Arn
+      FunctionName: !GetAtt VirtualTryOnFunction.Arn
+      BatchSize: 1
+      MaximumBatchingWindowInSeconds: 0
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
 
   RecommendFunction:
     Type: AWS::Serverless::Function
@@ -205,6 +417,15 @@ Resources:
       Runtime: python3.9
       Timeout: 180
       MemorySize: 1024
+      ReservedConcurrentExecutions: 5
+      Tracing: Active
+      KmsKeyArn: !GetAtt LambdaKMSKey.Arn
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
       Environment:
         Variables:
           DATASET_BUCKET_NAME: !Ref DatasetBucket
@@ -231,6 +452,16 @@ Resources:
               Resource: !GetAtt SearchCollection.Arn
             - Effect: Allow
               Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+              Resource: !GetAtt LambdaKMSKey.Arn
+            - Effect: Allow
+              Action:
+                - xray:PutTraceSegments
+                - xray:PutTelemetryRecords
+              Resource: '*'
+            - Effect: Allow
+              Action:
                 - logs:CreateLogGroup
                 - logs:CreateLogStream
                 - logs:PutLogEvents
@@ -245,6 +476,15 @@ Resources:
       Runtime: python3.9
       Timeout: 900
       MemorySize: 3008
+      ReservedConcurrentExecutions: 2
+      Tracing: Active
+      KmsKeyArn: !GetAtt LambdaKMSKey.Arn
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
       Environment:
         Variables:
           DATASET_BUCKET: !Ref DatasetBucket
@@ -274,6 +514,16 @@ Resources:
               Resource: !GetAtt SearchCollection.Arn
             - Effect: Allow
               Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+              Resource: !GetAtt LambdaKMSKey.Arn
+            - Effect: Allow
+              Action:
+                - xray:PutTraceSegments
+                - xray:PutTelemetryRecords
+              Resource: '*'
+            - Effect: Allow
+              Action:
                 - logs:CreateLogGroup
                 - logs:CreateLogStream
                 - logs:PutLogEvents
@@ -290,6 +540,7 @@ Resources:
       Runtime: python3.9
       Timeout: 60
       MemorySize: 512
+      ReservedConcurrentExecutions: 20
       Environment:
         Variables:
           DATASET_BUCKET_NAME: !Ref DatasetBucket
@@ -328,15 +579,13 @@ Resources:
 
   WebFrontendFunction:
     Type: AWS::Serverless::Function
-    DependsOn:
-      - RecommendFunction
-      - VirtualTryOnFunction
     Properties:
       CodeUri: ./
       Handler: streamlit_lambda.lambda_handler
       Runtime: python3.9
       Timeout: 180
       MemorySize: 512
+      ReservedConcurrentExecutions: 15
       Environment:
         Variables:
           VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
