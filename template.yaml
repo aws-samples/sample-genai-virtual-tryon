@@ -315,13 +315,37 @@ Resources:
       - DataIngestionFunction
       - SearchCollection
 
-  # SQS Dead Letter Queue
+  # SQS Dead Letter Queues
   VirtualTryOnDLQ:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub "${AWS::StackName}-virtual-tryon-dlq"
       MessageRetentionPeriod: 1209600  # 14 days
       VisibilityTimeout: 5400  # 90 minutes (same as main queue)
+
+  RecommendDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-recommend-dlq"
+      MessageRetentionPeriod: 1209600  # 14 days
+
+  DataIngestionDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-data-ingestion-dlq"
+      MessageRetentionPeriod: 1209600  # 14 days
+
+  TextSearchDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-text-search-dlq"
+      MessageRetentionPeriod: 1209600  # 14 days
+
+  WebFrontendDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-web-frontend-dlq"
+      MessageRetentionPeriod: 1209600  # 14 days
 
   # SQS Main Queue for Virtual Try-On Processing
   VirtualTryOnQueue:
@@ -420,6 +444,9 @@ Resources:
       ReservedConcurrentExecutions: 5
       Tracing: Active
       KmsKeyArn: !GetAtt LambdaKMSKey.Arn
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt RecommendDLQ.Arn
       VpcConfig:
         SecurityGroupIds:
           - !Ref LambdaSecurityGroup
@@ -479,6 +506,9 @@ Resources:
       ReservedConcurrentExecutions: 2
       Tracing: Active
       KmsKeyArn: !GetAtt LambdaKMSKey.Arn
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt DataIngestionDLQ.Arn
       VpcConfig:
         SecurityGroupIds:
           - !Ref LambdaSecurityGroup
@@ -541,6 +571,10 @@ Resources:
       Timeout: 60
       MemorySize: 512
       ReservedConcurrentExecutions: 20
+      KmsKeyArn: !GetAtt LambdaKMSKey.Arn
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt TextSearchDLQ.Arn
       Environment:
         Variables:
           DATASET_BUCKET_NAME: !Ref DatasetBucket
@@ -586,6 +620,10 @@ Resources:
       Timeout: 180
       MemorySize: 512
       ReservedConcurrentExecutions: 15
+      KmsKeyArn: !GetAtt LambdaKMSKey.Arn
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt WebFrontendDLQ.Arn
       Environment:
         Variables:
           VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
