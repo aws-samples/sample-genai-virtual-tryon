@@ -62,6 +62,11 @@ def generate_presigned_url(bucket, key, expiration=3600):
 def handle_virtual_tryon_simple(body):
     """Simple virtual try-on handler"""
     logger.info("=== HANDLING VIRTUAL TRY-ON REQUEST ===")
+    logger.info(f"Request body keys: {list(body.keys()) if isinstance(body, dict) else 'Not a dict'}")
+    logger.info(f"Person image present: {'person_image' in body}")
+    logger.info(f"Clothing image present: {'clothing_image' in body}")
+    logger.info(f"Clothing dataset key present: {'clothing_dataset_key' in body}")
+    
     try:
         if not os.environ.get('VIRTUAL_TRYON_FUNCTION'):
             logger.error("VIRTUAL_TRYON_FUNCTION environment variable not set")
@@ -69,12 +74,42 @@ def handle_virtual_tryon_simple(body):
             
         logger.info(f"Invoking virtual try-on function: {os.environ.get('VIRTUAL_TRYON_FUNCTION')}")
         
+        # Log the payload being sent
+        payload = {'body': json.dumps(body)}
+        logger.info(f"Payload size: {len(json.dumps(payload))} characters")
+        
         response = lambda_client.invoke(
             FunctionName=os.environ.get('VIRTUAL_TRYON_FUNCTION'),
-            Payload=json.dumps({'body': json.dumps(body)})
+            Payload=json.dumps(payload)
         )
-        result = json.loads(response['Payload'].read())
-        logger.info(f"Virtual try-on response: {json.dumps(result)}")
+        
+        # Check for Lambda execution errors
+        if 'FunctionError' in response:
+            logger.error(f"Lambda function error: {response['FunctionError']}")
+            error_payload = response['Payload'].read().decode('utf-8')
+            logger.error(f"Error payload: {error_payload}")
+            return {
+                'statusCode': 500,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': f'Lambda execution failed: {error_payload}'})
+            }
+        
+        result_raw = response['Payload'].read().decode('utf-8')
+        logger.info(f"Raw response from virtual try-on: {result_raw}")
+        
+        try:
+            result = json.loads(result_raw)
+        except json.JSONDecodeError as json_err:
+            logger.error(f"Failed to parse JSON response: {json_err}")
+            logger.error(f"Raw response was: {result_raw}")
+            return {
+                'statusCode': 500,
+                'headers': {'Access-Control-Allow-Origin': '*'},
+                'body': json.dumps({'error': 'Invalid JSON response from virtual try-on function'})
+            }
+        
+        logger.info(f"Parsed virtual try-on response status: {result.get('statusCode')}")
+        logger.info(f"Response body keys: {list(json.loads(result.get('body', '{}')).keys()) if result.get('body') else 'No body'}")
         
         return {
             'statusCode': result.get('statusCode', 200),
@@ -767,6 +802,7 @@ def get_html_content():
           console.log('=== VIRTUAL TRY-ON STARTED ===');
           console.log('userPhoto exists:', !!userPhoto);
           console.log('clothingPhoto exists:', !!clothingPhoto);
+          console.log('clothingDatasetKey:', clothingDatasetKey);
           showTyping();
           try {
             const currentUrl = (window.location.origin + window.location.pathname).replace(/\/$/, '');
@@ -776,25 +812,63 @@ def get_html_content():
             };
             if (clothingDatasetKey) requestBody.clothing_dataset_key = clothingDatasetKey;
             else requestBody.clothing_image = clothingPhoto;
+            
+            console.log('Sending request to:', currentUrl);
+            console.log('Request body keys:', Object.keys(requestBody));
+            
             const response = await fetch(currentUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(requestBody)
             });
-            const data = await response.json().catch(() => ({}));
-            console.log('Try-on status:', response.status, data);
+            
+            console.log('Response status:', response.status);
+            console.log('Response headers:', [...response.headers.entries()]);
+            
+            let data = {};
+            const responseText = await response.text();
+            console.log('Raw response text:', responseText);
+            
+            try {
+              data = JSON.parse(responseText);
+              console.log('Parsed response data:', data);
+            } catch (parseError) {
+              console.error('Failed to parse response as JSON:', parseError);
+              console.log('Response was not valid JSON:', responseText);
+            }
+            
             removeTyping();
+            
             if (data.processed_image_url) {
+              console.log('SUCCESS: Got processed image URL:', data.processed_image_url);
+              
+              // Test if the URL is accessible
+              const testImg = new Image();
+              testImg.onload = function() {
+                console.log('SUCCESS: Image loaded successfully');
+                console.log('Image dimensions:', this.naturalWidth, 'x', this.naturalHeight);
+              };
+              testImg.onerror = function() {
+                console.error('ERROR: Failed to load image from URL:', data.processed_image_url);
+                addMessage('The virtual try-on completed, but there was an issue displaying the result image.');
+              };
+              testImg.src = data.processed_image_url;
+              
               window.lastGarmentType = data.garment_type || '';
-              window.lastArticleTypeHint  = data.article_type_hint || ''; 
+              window.lastArticleTypeHint = data.article_type_hint || ''; 
               const recommendBtn = '<button onclick="getRecommendations()" class="recommend-btn" style="margin-top: 10px; padding: 8px 16px; border: none; border-radius: 5px; cursor: pointer;">Get Similar Items</button>';
-              addMessage(`Here's your virtual try-on result!<br><img src="${data.processed_image_url}" class="result-image"><br>${recommendBtn}`);
+              
+              const imageHtml = `<img src="${data.processed_image_url}" class="result-image" onload="console.log('Image displayed successfully')" onerror="console.error('Image display failed:', this.src)">`;
+              addMessage(`Here's your virtual try-on result!<br>${imageHtml}<br>${recommendBtn}`);
               conversationState = 'tryon_complete';
             } else {
+              console.error('ERROR: No processed_image_url in response');
+              console.log('Available response keys:', Object.keys(data));
               addMessage('Sorry, I couldn\'t process the virtual try-on. Please try again.');
             }
           } catch (error) {
             console.error('Virtual try-on error:', error);
+            console.error('Error stack:', error.stack);
             removeTyping();
             addMessage('Sorry, there was an error. Please try again.');
           }

@@ -78,7 +78,7 @@ def main():
                             "article_type": "Dresses",
                             "description": "Elegant blue floral maxi dress perfect for summer",
                             "image_path": "ladies_blue_floral_vneck_maxi_Dress_032.png",
-                            "image_url": "https://example.com/image1.jpg",
+                            "image_url": "<PLACEHOLDER_IMAGE_URL>",
                             "can_try_on": True,
                             "tryon_dataset_key": "ladies_blue_floral_vneck_maxi_Dress_032.png"
                         },
@@ -90,7 +90,7 @@ def main():
                             "article_type": "Dresses",
                             "description": "Sophisticated blue dress with long sleeves",
                             "image_path": "ladies_blue_long_elegant_Dress_029.png",
-                            "image_url": "https://example.com/image2.jpg",
+                            "image_url": "<PLACEHOLDER_IMAGE_URL>",
                             "can_try_on": True,
                             "tryon_dataset_key": "ladies_blue_long_elegant_Dress_029.png"
                         }

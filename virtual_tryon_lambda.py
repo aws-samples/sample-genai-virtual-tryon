@@ -57,11 +57,46 @@ def save_base64_image_to_s3(base64_image, key, bucket):
 
 def generate_presigned_url(bucket, key, expiration=3600):
     try:
-        return s3.generate_presigned_url('get_object',
-                                       Params={'Bucket': bucket, 'Key': key},
+        print(f"Generating presigned URL for bucket: {bucket}, key: {key}")
+        
+        # Check if object exists and get its metadata
+        try:
+            head_response = s3.head_object(Bucket=bucket, Key=key)
+            print(f"Object exists: {bucket}/{key}")
+            print(f"Object metadata: {head_response.get('Metadata', {})}")
+            print(f"Server side encryption: {head_response.get('ServerSideEncryption', 'None')}")
+        except Exception as head_error:
+            print(f"Object does not exist or access denied: {head_error}")
+            return None
+        
+        # For KMS-encrypted objects, include all necessary parameters
+        params = {
+            'Bucket': bucket, 
+            'Key': key,
+            'ResponseContentType': 'image/jpeg',
+            'ResponseContentDisposition': 'inline'
+        }
+        
+        # Add KMS parameters if the object is KMS encrypted
+        if head_response.get('ServerSideEncryption') == 'aws:kms':
+            print("Object is KMS encrypted, adding SSE parameters")
+            kms_key_id = head_response.get('SSEKMSKeyId')
+            if kms_key_id:
+                print(f"Using KMS Key ID: {kms_key_id}")
+        
+        print(f"Generating presigned URL with params: {params}")
+        
+        url = s3.generate_presigned_url('get_object',
+                                       Params=params,
                                        ExpiresIn=expiration)
+        print(f"Successfully generated presigned URL (length: {len(url)})")
+        return url
+        
     except Exception as e:
         print(f"Error generating presigned URL: {str(e)}")
+        print(f"Error type: {type(e).__name__}")
+        import traceback
+        print(f"Full traceback: {traceback.format_exc()}")
         return None
 
 def detect_garment_type(image_key, bucket):
@@ -289,10 +324,17 @@ def track_user_activity(user_id, activity_data):
 
 def lambda_handler(event, context):
     print("=== VIRTUAL TRY-ON FUNCTION CALLED ===")
+    print(f"Event keys: {list(event.keys())}")
+    print(f"Context: {context}")
+    print(f"Raw event body: {event.get('body', 'No body')}")
     
     try:
         # Parse the incoming request body
-        body = json.loads(event.get('body', '{}'))
+        raw_body = event.get('body', '{}')
+        print(f"Raw body type: {type(raw_body)}, length: {len(str(raw_body))}")
+        
+        body = json.loads(raw_body)
+        print(f"Parsed body keys: {list(body.keys()) if isinstance(body, dict) else 'Not a dict'}")
         
         # Get images from request
         person_image         = body.get('person_image')
@@ -402,27 +444,44 @@ def lambda_handler(event, context):
         save_base64_image_to_s3(generated_image_base64, output_key, output_bucket)
         
         # Generate presigned URL for frontend
+        print(f"Generating presigned URL for bucket: {output_bucket}, key: {output_key}")
         presigned_url = generate_presigned_url(output_bucket, output_key)
+        print(f"Generated presigned URL: {presigned_url[:100]}..." if presigned_url else "Failed to generate presigned URL")
+        
+        if not presigned_url:
+            print("ERROR: Presigned URL generation failed")
+            return {
+                "statusCode": 500,
+                "headers": {"Access-Control-Allow-Origin": "*"},
+                "body": json.dumps({"error": "Failed to generate presigned URL for result image"})
+            }
         
         print("Virtual try-on completed successfully")
 
         # Return success response
+        response_data = {
+            "message": "Virtual try-on completed successfully",
+            "processed_image_url": presigned_url,
+            "session_id": session_id,
+            "garment_type": garment_class,
+            "article_type_hint": article_type_hint
+        }
+        print(f"Returning success response: {json.dumps(response_data)}")
+        
         return {
             "statusCode": 200,
             "headers": {"Access-Control-Allow-Origin": "*"},
-            "body": json.dumps({
-                "message": "Virtual try-on completed successfully",
-                "processed_image_url": presigned_url,
-                "session_id": session_id,
-                "garment_type": garment_class,
-                "article_type_hint": article_type_hint
-            })
+            "body": json.dumps(response_data)
         }
 
     except Exception as e:
-        print(f"Error: {str(e)}")
+        print(f"ERROR in virtual try-on: {str(e)}")
+        print(f"Error type: {type(e).__name__}")
+        import traceback
+        print(f"Full traceback: {traceback.format_exc()}")
+        
         return {
             "statusCode": 500,
             "headers": {"Access-Control-Allow-Origin": "*"},
-            "body": json.dumps({"error": str(e)})
+            "body": json.dumps({"error": str(e), "error_type": type(e).__name__})
         }

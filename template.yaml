@@ -148,6 +148,7 @@ Resources:
     Type: AWS::KMS::Key
     Properties:
       Description: KMS key for Lambda environment variable encryption
+      EnableKeyRotation: true
       KeyPolicy:
         Statement:
           - Sid: Enable IAM User Permissions
@@ -170,11 +171,48 @@ Resources:
     Properties:
       AliasName: !Sub "alias/${AWS::StackName}-lambda-env-key"
       TargetKeyId: !Ref LambdaKMSKey
+
+  # KMS Key for S3 Bucket Encryption
+  S3KMSKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: KMS key for S3 bucket encryption
+      EnableKeyRotation: true
+      KeyPolicy:
+        Statement:
+          - Sid: Enable IAM User Permissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+          - Sid: Allow S3 service to use the key
+            Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action:
+              - kms:Decrypt
+              - kms:GenerateDataKey
+              - kms:DescribeKey
+            Resource: "*"
+
+  S3KMSKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${AWS::StackName}-s3-key"
+      TargetKeyId: !Ref S3KMSKey
+
   # S3 Buckets
   UploadBucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub "${AWS::StackName}-uploads-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref S3KMSKey
+            BucketKeyEnabled: true
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ['*']
@@ -206,6 +244,11 @@ Resources:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub "${AWS::StackName}-processed-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ['*']
@@ -217,6 +260,12 @@ Resources:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub "${AWS::StackName}-dataset-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref S3KMSKey
+            BucketKeyEnabled: true
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ['*']
@@ -370,12 +419,6 @@ Resources:
       MemorySize: 1024
       ReservedConcurrentExecutions: 10
       Tracing: Active
-      VpcConfig:
-        SecurityGroupIds:
-          - !Ref LambdaSecurityGroup
-        SubnetIds:
-          - !Ref PrivateSubnet1
-          - !Ref PrivateSubnet2
       KmsKeyArn: !GetAtt LambdaKMSKey.Arn
       Environment:
         Variables:
@@ -409,6 +452,12 @@ Resources:
                 - kms:Decrypt
                 - kms:DescribeKey
               Resource: !GetAtt LambdaKMSKey.Arn
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource: !GetAtt S3KMSKey.Arn
             - Effect: Allow
               Action:
                 - xray:PutTraceSegments
@@ -484,6 +533,12 @@ Resources:
               Resource: !GetAtt LambdaKMSKey.Arn
             - Effect: Allow
               Action:
+                - kms:Decrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource: !GetAtt S3KMSKey.Arn
+            - Effect: Allow
+              Action:
                 - xray:PutTraceSegments
                 - xray:PutTelemetryRecords
               Resource: '*'
@@ -549,6 +604,12 @@ Resources:
               Resource: !GetAtt LambdaKMSKey.Arn
             - Effect: Allow
               Action:
+                - kms:Decrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource: !GetAtt S3KMSKey.Arn
+            - Effect: Allow
+              Action:
                 - xray:PutTraceSegments
                 - xray:PutTelemetryRecords
               Resource: '*'
@@ -589,7 +650,12 @@ Resources:
                 - aoss:APIAccessAll
                 - aoss:ReadDocument
               Resource: !GetAtt SearchCollection.Arn
-
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource: !GetAtt S3KMSKey.Arn
             - Effect: Allow
               Action:
                 - logs:CreateLogGroup
@@ -643,6 +709,12 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref ProcessedBucket
         - Statement:
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource: !GetAtt S3KMSKey.Arn
             - Effect: Allow
               Action:
                 - logs:CreateLogGroup
