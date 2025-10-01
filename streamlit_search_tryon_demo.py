@@ -64,7 +64,7 @@ def main():
             help="Try specific queries like 'affordable blue shirts' or 'luxury dresses over $200'"
         )
         
-        # Search button
+        # Search buttons
         if st.button("Search", type="primary") and search_query:
             with st.spinner("Searching for items..."):
                 try:
