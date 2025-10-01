@@ -139,6 +139,7 @@ Resources:
       SecurityGroupEgress:
         - IpProtocol: -1
           CidrIp: 0.0.0.0/0
+          Description: "Allow all outbound traffic for Lambda internet access"
       Tags:
         - Key: Name
           Value: !Sub "${AWS::StackName}-lambda-sg"
@@ -172,11 +173,11 @@ Resources:
       AliasName: !Sub "alias/${AWS::StackName}-lambda-env-key"
       TargetKeyId: !Ref LambdaKMSKey
 
-  # KMS Key for S3 Bucket Encryption
-  S3KMSKey:
+    # KMS Key for DynamoDB and SQS Encryption
+  DataKMSKey:
     Type: AWS::KMS::Key
     Properties:
-      Description: KMS key for S3 bucket encryption
+      Description: KMS key for DynamoDB and SQS encryption
       EnableKeyRotation: true
       KeyPolicy:
         Statement:
@@ -186,33 +187,106 @@ Resources:
               AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
             Action: "kms:*"
             Resource: "*"
-          - Sid: Allow S3 service to use the key
+          - Sid: Allow DynamoDB service to use the key
             Effect: Allow
             Principal:
-              Service: s3.amazonaws.com
+              Service: dynamodb.amazonaws.com
             Action:
               - kms:Decrypt
-              - kms:GenerateDataKey
+              - kms:DescribeKey
+              - kms:Encrypt
+              - kms:GenerateDataKey*
+              - kms:ReEncrypt*
+            Resource: "*"
+          - Sid: Allow SQS service to use the key
+            Effect: Allow
+            Principal:
+              Service: sqs.amazonaws.com
+            Action:
+              - kms:Decrypt
+              - kms:DescribeKey
+              - kms:Encrypt
+              - kms:GenerateDataKey*
+              - kms:ReEncrypt*
+            Resource: "*"
+
+  DataKMSKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${AWS::StackName}-data-key"
+      TargetKeyId: !Ref DataKMSKey
+
+  # KMS Key for CloudWatch Logs Encryption
+  LogsKMSKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: KMS key for CloudWatch Logs encryption
+      EnableKeyRotation: true
+      KeyPolicy:
+        Statement:
+          - Sid: Enable IAM User Permissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+          - Sid: Allow CloudWatch Logs service to use the key
+            Effect: Allow
+            Principal:
+              Service: !Sub "logs.${AWS::Region}.amazonaws.com"
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
               - kms:DescribeKey
             Resource: "*"
 
-  S3KMSKeyAlias:
+  LogsKMSKeyAlias:
     Type: AWS::KMS::Alias
     Properties:
-      AliasName: !Sub "alias/${AWS::StackName}-s3-key"
-      TargetKeyId: !Ref S3KMSKey
+      AliasName: !Sub "alias/${AWS::StackName}-logs-key"
+      TargetKeyId: !Ref LogsKMSKey
+
+      
+
+  # Separate bucket for access logs bucket logging
+  AccessLogsLoggingBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-access-logs-logging-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
 
   # S3 Buckets
   UploadBucket:
     Type: AWS::S3::Bucket
+    DependsOn: AccessLogsBucket
     Properties:
       BucketName: !Sub "${AWS::StackName}-uploads-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
-              SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !Ref S3KMSKey
-            BucketKeyEnabled: true
+              SSEAlgorithm: AES256
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogsBucket
+        LogFilePrefix: "access-logs/uploads/"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ['*']
@@ -239,16 +313,31 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+        KMSMasterKeyId: !Ref DataKMSKey
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   ProcessedBucket:
     Type: AWS::S3::Bucket
+    DependsOn: AccessLogsBucket
     Properties:
       BucketName: !Sub "${AWS::StackName}-processed-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogsBucket
+        LogFilePrefix: "access-logs/processed/"
       PublicAccessBlockConfiguration:
-        BlockPublicAcls: false
-        BlockPublicPolicy: false
-        IgnorePublicAcls: false
-        RestrictPublicBuckets: false
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ['*']
@@ -258,20 +347,78 @@ Resources:
 
   DatasetBucket:
     Type: AWS::S3::Bucket
+    DependsOn: AccessLogsBucket
     Properties:
       BucketName: !Sub "${AWS::StackName}-dataset-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
-              SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !Ref S3KMSKey
-            BucketKeyEnabled: true
+              SSEAlgorithm: AES256
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogsBucket
+        LogFilePrefix: "access-logs/dataset/"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ['*']
             AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
             AllowedOrigins: ['*']
             MaxAge: 3600
+
+  # S3 Access Logging Bucket
+  AccessLogsBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: AccessLogsLoggingBucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-access-logs-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogsLoggingBucket
+        LogFilePrefix: "access-logs-bucket-logs/"
+
+  # CloudWatch Log Group for API Gateway Access Logs
+  ApiGatewayLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/${AWS::StackName}"
+      RetentionInDays: 30
+      KmsKeyId: !GetAtt LogsKMSKey.Arn
+
+  # IAM Role for API Gateway to write to CloudWatch Logs
+  ApiGatewayLogsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: apigateway.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs
+
+  # API Gateway Account Configuration
+  ApiGatewayAccount:
+    Type: AWS::ApiGateway::Account
+    Properties:
+      CloudWatchRoleArn: !GetAtt ApiGatewayLogsRole.Arn
 
   # OpenSearch Serverless Collection
   SearchCollection:
@@ -371,30 +518,46 @@ Resources:
       QueueName: !Sub "${AWS::StackName}-virtual-tryon-dlq"
       MessageRetentionPeriod: 1209600  # 14 days
       VisibilityTimeout: 5400  # 90 minutes (same as main queue)
+      KmsMasterKeyId: !Ref DataKMSKey
+      KmsDataKeyReusePeriodSeconds: 86400
+
 
   RecommendDLQ:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub "${AWS::StackName}-recommend-dlq"
       MessageRetentionPeriod: 1209600  # 14 days
+      KmsMasterKeyId: !Ref DataKMSKey
+      KmsDataKeyReusePeriodSeconds: 86400
+
 
   DataIngestionDLQ:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub "${AWS::StackName}-data-ingestion-dlq"
       MessageRetentionPeriod: 1209600  # 14 days
+      KmsMasterKeyId: !Ref DataKMSKey
+      KmsDataKeyReusePeriodSeconds: 86400
+
 
   TextSearchDLQ:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub "${AWS::StackName}-text-search-dlq"
       MessageRetentionPeriod: 1209600  # 14 days
+      KmsMasterKeyId: !Ref DataKMSKey
+      KmsDataKeyReusePeriodSeconds: 86400
+
 
   WebFrontendDLQ:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub "${AWS::StackName}-web-frontend-dlq"
       MessageRetentionPeriod: 1209600  # 14 days
+      KmsMasterKeyId: !Ref DataKMSKey
+      KmsDataKeyReusePeriodSeconds: 86400
+
+
 
   # SQS Main Queue for Virtual Try-On Processing
   VirtualTryOnQueue:
@@ -404,6 +567,9 @@ Resources:
       VisibilityTimeout: 5400  # 90 minutes (6x longest Lambda timeout of 900s)
       MessageRetentionPeriod: 1209600  # 14 days
       ReceiveMessageWaitTimeSeconds: 20  # Long polling
+      KmsMasterKeyId: !Ref DataKMSKey
+      KmsDataKeyReusePeriodSeconds: 86400
+
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt VirtualTryOnDLQ.Arn
         maxReceiveCount: 3  # Retry 3 times before sending to DLQ
@@ -419,6 +585,15 @@ Resources:
       MemorySize: 1024
       ReservedConcurrentExecutions: 10
       Tracing: Active
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt VirtualTryOnDLQ.Arn
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
       KmsKeyArn: !GetAtt LambdaKMSKey.Arn
       Environment:
         Variables:
@@ -470,6 +645,14 @@ Resources:
                 - logs:PutLogEvents
               Resource:
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-VirtualTryOnFunction*:*"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+                - kms:Encrypt
+                - kms:GenerateDataKey*
+                - kms:ReEncrypt*
+              Resource: !GetAtt DataKMSKey.Arn
 
   # Explicit Event Source Mapping for SQS
   VirtualTryOnEventSourceMapping:
@@ -549,6 +732,14 @@ Resources:
                 - logs:PutLogEvents
               Resource: 
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-RecommendFunction*:*"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+                - kms:Encrypt
+                - kms:GenerateDataKey*
+                - kms:ReEncrypt*
+              Resource: !GetAtt DataKMSKey.Arn
 
   DataIngestionFunction:
     Type: AWS::Serverless::Function
@@ -620,7 +811,14 @@ Resources:
                 - logs:PutLogEvents
               Resource: 
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-DataIngestionFunction*:*"
-
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+                - kms:Encrypt
+                - kms:GenerateDataKey*
+                - kms:ReEncrypt*
+              Resource: !GetAtt DataKMSKey.Arn
 
 
   TextBasedSearchFunction:
@@ -636,6 +834,12 @@ Resources:
       DeadLetterQueue:
         Type: SQS
         TargetArn: !GetAtt TextSearchDLQ.Arn
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
       Environment:
         Variables:
           DATASET_BUCKET_NAME: !Ref DatasetBucket
@@ -663,6 +867,15 @@ Resources:
                 - logs:PutLogEvents
               Resource: 
                 - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-TextBasedSearchFunction*:*"
+
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+                - kms:Encrypt
+                - kms:GenerateDataKey*
+                - kms:ReEncrypt*
+              Resource: !GetAtt DataKMSKey.Arn
       Events:
         TextSearchEndpoint:
           Type: Api
@@ -690,6 +903,12 @@ Resources:
       DeadLetterQueue:
         Type: SQS
         TargetArn: !GetAtt WebFrontendDLQ.Arn
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
       Environment:
         Variables:
           VIRTUAL_TRYON_FUNCTION: !GetAtt VirtualTryOnFunction.Arn
@@ -728,6 +947,14 @@ Resources:
                 - aoss:ReadDocument
                 - aoss:WriteDocument
               Resource: !GetAtt SearchCollection.Arn
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+                - kms:Encrypt
+                - kms:GenerateDataKey*
+                - kms:ReEncrypt*
+              Resource: !GetAtt DataKMSKey.Arn
       Events:
         GetRoot:
           Type: Api
@@ -764,10 +991,25 @@ Resources:
   # API Gateway
   VirtualTryOnApi:
     Type: AWS::Serverless::Api
+    DependsOn: ApiGatewayAccount
     Properties:
       StageName: !Ref StageName
       EndpointConfiguration:
         Type: REGIONAL
+      TracingEnabled: true
+      CacheClusterEnabled: true
+      CacheClusterSize: "0.5"
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          CachingEnabled: true
+          CacheTtlInSeconds: 300
+          LoggingLevel: INFO
+          DataTraceEnabled: true
+          MetricsEnabled: true
+      AccessLogSetting:
+        DestinationArn: !GetAtt ApiGatewayLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","caller":"$context.identity.caller","user":"$context.identity.user","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","resourcePath":"$context.resourcePath","status":"$context.status","protocol":"$context.protocol","responseLength":"$context.responseLength"}'
       Cors:
         AllowMethods: "'GET,POST,OPTIONS'"
         AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
@@ -804,4 +1046,14 @@ Outputs:
   DataIngestionFunctionName:
     Description: Data ingestion function name
     Value: !Ref DataIngestionFunction
+
+  AccessLogsBucketName:
+    Description: S3 bucket for access logs
+    Value: !Ref AccessLogsBucket
+
+  AccessLogsLoggingBucketName:
+    Description: S3 bucket for access logs bucket logging
+    Value: !Ref AccessLogsLoggingBucket
+  
+
 

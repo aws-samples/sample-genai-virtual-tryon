@@ -64,7 +64,7 @@ def main():
             help="Try specific queries like 'affordable blue shirts' or 'luxury dresses over $200'"
         )
         
-        # Search button
+        # Search buttons
         if st.button("Search", type="primary") and search_query:
             with st.spinner("Searching for items..."):
                 try:
@@ -80,7 +80,7 @@ def main():
                             "image_path": "ladies_blue_floral_vneck_maxi_Dress_032.png",
                             "image_url": "<PLACEHOLDER_IMAGE_URL>",
                             "can_try_on": True,
-                            "tryon_dataset_key": "ladies_blue_floral_vneck_maxi_Dress_032.png"
+                            "dataset_filename": "ladies_blue_floral_vneck_maxi_Dress_032.png" # nosec - not an API key
                         },
                         {
                             "id": "2", 
@@ -92,7 +92,7 @@ def main():
                             "image_path": "ladies_blue_long_elegant_Dress_029.png",
                             "image_url": "<PLACEHOLDER_IMAGE_URL>",
                             "can_try_on": True,
-                            "tryon_dataset_key": "ladies_blue_long_elegant_Dress_029.png"
+                            "dataset_filename": "ladies_blue_long_elegant_Dress_029.png"
                         }
                     ]
                     
@@ -218,7 +218,7 @@ function addTryOnButtons(searchResults) {
         if (item.can_try_on) {
             const button = document.createElement('button');
             button.textContent = '👗 Try This On';
-            button.onclick = () => triggerVirtualTryOn(item.tryon_dataset_key, item.product_name);
+            button.onclick = () => triggerVirtualTryOn(item.dataset_filename, item.product_name);
             // Add button to your UI
         }
     });
