@@ -13,14 +13,9 @@ A production-ready serverless application that combines AI-powered virtual cloth
 - **Personalized Recommendations**: Multimodal AI with clothing recommendations
 - **Business Analytics**: User behavior tracking and retail insights
 
+## Architecture
 
-
-### System Flow
-```
-User Upload → API Gateway → Lambda Functions → AI Processing → Results
-     ↓              ↓              ↓              ↓           ↓
- Web Browser → S3 Storage → Bedrock AI → OpenSearch → Analytics
-```
+![Architecture Diagram](./assets/architecture-diagram.png)
 
 
 ### Components

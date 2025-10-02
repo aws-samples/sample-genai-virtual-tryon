@@ -120,8 +120,7 @@ def user_stats():
     print(f"USER STATS:")
     print(f"   Total try-ons: {len(records)}")
     print(f"   Unique users: {unique_users}")
-    if unique_users > 0:
-        print(f"   Avg per user: {len(records)/unique_users:.1f}")
+
 
 if __name__ == "__main__":
     print("VIRTUAL TRY-ON QUICK ANALYTICS")
