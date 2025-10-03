@@ -3,3 +3,4 @@ opensearch-py==2.2.0
 requests-aws4auth==1.2.3
 requests==2.28.2
 pillow
+toml

@@ -4,17 +4,29 @@ Quick Analytics - Simple one-liners for common queries
 """
 
 import boto3
+import toml
+import os
 from collections import Counter
 from datetime import datetime, timedelta
 
-# Configuration
-STACK_NAME = "harshitatestingfinal"  # Your CloudFormation stack name
-REGION = "us-east-1"
+def get_config():
+    """Read configuration from samconfig.toml"""
+    config_path = os.path.join(os.path.dirname(__file__), 'samconfig.toml')
+    
+    if not os.path.exists(config_path):
+        raise FileNotFoundError(f"samconfig.toml not found at {config_path}")
+    
+    config = toml.load(config_path)
+    stack_name = config['default']['deploy']['parameters']['stack_name']
+    region = config['default']['deploy']['parameters']['region']
+    
+    return stack_name, region
 
 def get_table():
-    table_name = f"{STACK_NAME}-virtual-tryon-analytics"
+    stack_name, region = get_config()
+    table_name = f"{stack_name}-virtual-tryon-analytics"
     print(f" Using table: {table_name}")
-    return boto3.resource('dynamodb', region_name=REGION).Table(table_name)
+    return boto3.resource('dynamodb', region_name=region).Table(table_name)
 
 def get_all_records():
     """Get all records from the table"""
@@ -108,8 +120,7 @@ def user_stats():
     print(f"USER STATS:")
     print(f"   Total try-ons: {len(records)}")
     print(f"   Unique users: {unique_users}")
-    if unique_users > 0:
-        print(f"   Avg per user: {len(records)/unique_users:.1f}")
+
 
 if __name__ == "__main__":
     print("VIRTUAL TRY-ON QUICK ANALYTICS")
