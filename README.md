@@ -2,9 +2,6 @@
 
 A production-ready serverless application that combines AI-powered virtual clothing try-on with intelligent fashion recommendations using AWS AI services.
 
-[![AWS](https://img.shields.io/badge/AWS-Serverless-orange)](https://aws.amazon.com/)
-[![Python](https://img.shields.io/badge/Python-3.9+-blue)](https://python.org/)
-[![AI](https://img.shields.io/badge/AI-Bedrock%20%7C%20Nova%20Canvas-green)](https://aws.amazon.com/bedrock/)
 
 ## Features
 
@@ -173,11 +170,12 @@ Monitor through log groups:
 - `/aws/lambda/{stack-name}-RecommendFunction-{id}`
 
 
-## Contributing
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit changes (`git commit -m 'Add amazing feature'`)
-4. Push to branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+## Security
+
+See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more information.
+
+## License
+
+This library is licensed under the MIT-0 License. See the LICENSE file.
 
