@@ -171,6 +171,15 @@ Monitor through log groups:
 
 
 
+## Authors
+
+This project was created by:
+
+- **[Bhavya Chugh](https://www.linkedin.com/in/bhavyachugh/)** - AWS AI Acceleration Architect
+- **[Harshita Tirumalapudi](https://www.linkedin.com/in/harshita-tir/)** - AWS Partner Solutions Architect
+- **[Kunmi Adubi](https://www.linkedin.com/in/oluwabukunmi-kunmi-adubi-758602196/)** - AWS Partner Solutions Architect
+
+
 ## Security
 
 See [CONTRIBUTING](CONTRIBUTING.md#security-issue-notifications) for more information.
