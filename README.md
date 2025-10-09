@@ -78,7 +78,8 @@ aws lambda invoke \
 2. **Choose Clothing**: Upload own clothing or search the fashion dataset
 3. **AI Processing**: Nova Canvas applies clothing with realistic fit
 4. **Get Recommendations**: AI suggests similar items based on preferences
-5. **Analytics**: User behavior tracked for business insights
+5. **Smart Search**: AI suggests items based on search query. Check below for example search queries
+6. **Analytics**: User behavior tracked for business insights
 
 ### Search Examples
 ```
